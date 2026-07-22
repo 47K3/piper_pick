@@ -2,6 +2,12 @@
 
 [CN](README.MD)
 
+## Takeaway-bag handle pick
+
+For the Gazebo task that lifts a 25 x 15 x 10 cm, 300 g simulated takeaway
+bag by its horizontal handle, see the
+[piper_pick_demo guide](src/piper_pick_demo/README.md).
+
 ![ubuntu](https://img.shields.io/badge/Ubuntu-22.04-orange.svg)
 
 python_version >= "3.10"

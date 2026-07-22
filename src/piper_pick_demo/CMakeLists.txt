@@ -51,4 +51,9 @@ install(
   OPTIONAL
 )
 
+install(
+  PROGRAMS scripts/reset_takeaway_bag.sh
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()

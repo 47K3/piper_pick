@@ -5,6 +5,11 @@
 
 [EN](README(EN).MD)
 
+## 外卖袋提手抓取任务
+
+25 cm × 15 cm × 10 cm、300 g 模拟外卖袋的 Gazebo 横向提手抓取任务，参见
+[piper_pick_demo 说明](src/piper_pick_demo/README.md)。
+
 python_version >= "3.10"
 
 Test:

@@ -26,6 +26,7 @@
 #include <shape_msgs/msg/solid_primitive.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Vector3.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 using namespace std::chrono_literals;
@@ -44,7 +45,7 @@ static bool planAndExecuteNamedTarget(
     if (!group.setNamedTarget(target_name))
     {
         RCLCPP_ERROR(
-            rclcpp::get_logger("pick_by_xyz"),
+            rclcpp::get_logger("pick_takeaway_bag"),
             "Named target '%s' does not exist in group '%s'.",
             target_name.c_str(),
             group.getName().c_str());
@@ -57,7 +58,7 @@ static bool planAndExecuteNamedTarget(
         moveit::core::MoveItErrorCode::SUCCESS)
     {
         RCLCPP_ERROR(
-            rclcpp::get_logger("pick_by_xyz"),
+            rclcpp::get_logger("pick_takeaway_bag"),
             "Failed to plan to named target '%s'.",
             target_name.c_str());
         return false;
@@ -122,7 +123,7 @@ static bool moveCartesian(
         &error_code);
 
     RCLCPP_INFO(
-        rclcpp::get_logger("pick_by_xyz"),
+        rclcpp::get_logger("pick_takeaway_bag"),
         "Cartesian path achieved %.1f%%, error code=%d",
         fraction * 100.0,
         error_code.val);
@@ -130,7 +131,7 @@ static bool moveCartesian(
     if (fraction < minimum_fraction)
     {
         RCLCPP_ERROR(
-            rclcpp::get_logger("pick_by_xyz"),
+            rclcpp::get_logger("pick_takeaway_bag"),
             "Cartesian path incomplete; trajectory will not be executed.");
         return false;
     }
@@ -161,7 +162,7 @@ static bool setGripperPosition(
     if (!gripper.setJointValueTarget(target))
     {
         RCLCPP_ERROR(
-            rclcpp::get_logger("pick_by_xyz"),
+            rclcpp::get_logger("pick_takeaway_bag"),
             "Invalid joint7 target %.5f.",
             joint7_position);
         return false;
@@ -183,30 +184,104 @@ static bool setGripperPosition(
     return executed;
 }
 
-static bool attachCubeToMoveIt(
+static bool attachTakeawayBagToMoveIt(
     moveit::planning_interface::PlanningSceneInterface& scene,
-    double cube_x,
-    double cube_y,
-    double cube_z)
+    double bag_x,
+    double bag_y,
+    double bag_ground_z,
+    double bag_yaw,
+    double bag_length,
+    double bag_depth,
+    double bag_height,
+    double handle_outer_width,
+    double handle_diameter,
+    double handle_mount_overlap)
 {
     moveit_msgs::msg::AttachedCollisionObject attached;
 
     attached.link_name = "tcp_link";
     attached.object.header.frame_id = "base_link";
-    attached.object.id = "pick_cube";
+    attached.object.id = "takeaway_bag";
 
-    shape_msgs::msg::SolidPrimitive cube;
-    cube.type = shape_msgs::msg::SolidPrimitive::BOX;
-    cube.dimensions = {0.04, 0.04, 0.04};
+    shape_msgs::msg::SolidPrimitive body;
+    body.type = shape_msgs::msg::SolidPrimitive::BOX;
+    body.dimensions = {
+        bag_length,
+        bag_depth,
+        bag_height
+    };
 
-    geometry_msgs::msg::Pose cube_pose;
-    cube_pose.position.x = cube_x;
-    cube_pose.position.y = cube_y;
-    cube_pose.position.z = cube_z;
-    cube_pose.orientation.w = 1.0;
+    geometry_msgs::msg::Pose body_pose;
+    body_pose.position.x = bag_x;
+    body_pose.position.y = bag_y;
+    body_pose.position.z =
+        bag_ground_z + bag_height / 2.0;
+    tf2::Quaternion bag_orientation;
+    bag_orientation.setRPY(0.0, 0.0, bag_yaw);
+    bag_orientation.normalize();
+    body_pose.orientation = tf2::toMsg(bag_orientation);
 
-    attached.object.primitives.push_back(cube);
-    attached.object.primitive_poses.push_back(cube_pose);
+    attached.object.primitives.push_back(body);
+    attached.object.primitive_poses.push_back(body_pose);
+
+    /*
+     * Match the SDF handle with nine overlapping cylinder chords. An odd
+     * segment count leaves a horizontal chord centred at the arch apex for
+     * the gripper to pinch across its transverse direction.
+     */
+    constexpr int handle_segments = 9;
+    constexpr double pi = 3.14159265358979323846;
+    const double arch_radius = handle_outer_width / 2.0;
+    const double cylinder_radius = handle_diameter / 2.0;
+    const double arch_center_z =
+        bag_ground_z + bag_height +
+        cylinder_radius - handle_mount_overlap;
+
+    for (int index = 0; index < handle_segments; ++index)
+    {
+        const double theta_0 =
+            static_cast<double>(index) * pi /
+            static_cast<double>(handle_segments);
+        const double theta_1 =
+            static_cast<double>(index + 1) * pi /
+            static_cast<double>(handle_segments);
+
+        const double x_0 = arch_radius * std::cos(theta_0);
+        const double x_1 = arch_radius * std::cos(theta_1);
+        const double z_0 = arch_center_z + arch_radius * std::sin(theta_0);
+        const double z_1 = arch_center_z + arch_radius * std::sin(theta_1);
+        const double delta_x = x_1 - x_0;
+        const double delta_z = z_1 - z_0;
+
+        shape_msgs::msg::SolidPrimitive segment;
+        segment.type = shape_msgs::msg::SolidPrimitive::CYLINDER;
+        segment.dimensions = {
+            std::hypot(delta_x, delta_z),
+            cylinder_radius
+        };
+
+        geometry_msgs::msg::Pose segment_pose;
+        const double local_x = (x_0 + x_1) / 2.0;
+        segment_pose.position.x =
+            bag_x + local_x * std::cos(bag_yaw);
+        segment_pose.position.y =
+            bag_y + local_x * std::sin(bag_yaw);
+        segment_pose.position.z = (z_0 + z_1) / 2.0;
+
+        tf2::Quaternion segment_local_orientation;
+        segment_local_orientation.setRPY(
+            0.0,
+            std::atan2(delta_x, delta_z),
+            0.0);
+        tf2::Quaternion orientation =
+            bag_orientation * segment_local_orientation;
+        orientation.normalize();
+        segment_pose.orientation = tf2::toMsg(orientation);
+
+        attached.object.primitives.push_back(segment);
+        attached.object.primitive_poses.push_back(segment_pose);
+    }
+
     attached.object.operation =
         moveit_msgs::msg::CollisionObject::ADD;
 
@@ -418,7 +493,7 @@ int main(int argc, char** argv)
 
     auto node =
         std::make_shared<rclcpp::Node>(
-            "pick_by_xyz");
+            "pick_takeaway_bag");
 
     if (!node->has_parameter("use_sim_time"))
     {
@@ -430,32 +505,92 @@ int main(int argc, char** argv)
     const std::string pregrasp_named_target =
         node->declare_parameter<std::string>(
             "pregrasp_named_target",
-            "pregrasp");
+            "takeaway_bag_pregrasp");
 
-    const double x =
+    const double bag_x =
         node->declare_parameter<double>(
-            "x",
-            0.30);
+            "bag_x",
+            0.32);
 
-    const double y =
+    const double bag_y =
         node->declare_parameter<double>(
-            "y",
+            "bag_y",
             0.0);
 
-    const double z =
+    const double bag_ground_z =
         node->declare_parameter<double>(
-            "z",
-            0.021);
+            "bag_ground_z",
+            0.0);
+
+    const double bag_yaw =
+        node->declare_parameter<double>(
+            "bag_yaw",
+            1.57079632679);
+
+    const double bag_length =
+        node->declare_parameter<double>(
+            "bag_length",
+            0.25);
+
+    const double bag_depth =
+        node->declare_parameter<double>(
+            "bag_depth",
+            0.15);
+
+    const double bag_height =
+        node->declare_parameter<double>(
+            "bag_height",
+            0.10);
+
+    const double handle_outer_width =
+        node->declare_parameter<double>(
+            "handle_outer_width",
+            0.11);
+
+    const double handle_diameter =
+        node->declare_parameter<double>(
+            "handle_diameter",
+            0.012);
+
+    const double handle_mount_overlap =
+        node->declare_parameter<double>(
+            "handle_mount_overlap",
+            0.001);
+
+    const double grasp_offset_x =
+        node->declare_parameter<double>(
+            "grasp_offset_x",
+            0.0);
+
+    const double grasp_offset_y =
+        node->declare_parameter<double>(
+            "grasp_offset_y",
+            0.0);
 
     const double grasp_offset_z =
         node->declare_parameter<double>(
             "grasp_offset_z",
             0.0);
 
-    const double approach_height =
+    const double grasp_pitch =
         node->declare_parameter<double>(
-            "approach_height",
-            0.10);
+            "grasp_pitch",
+            1.65);
+
+    const double wrist_roll =
+        node->declare_parameter<double>(
+            "wrist_roll",
+            1.57079632679);
+
+    const double approach_distance =
+        node->declare_parameter<double>(
+            "approach_distance",
+            0.02);
+
+    const double grasp_insertion_depth =
+        node->declare_parameter<double>(
+            "grasp_insertion_depth",
+            0.04);
 
     /*
      * 第一次测试只抬升3 cm，避免此前15 cm笛卡尔路径不完整。
@@ -483,7 +618,7 @@ int main(int argc, char** argv)
     const double gripper_force =
         node->declare_parameter<double>(
             "gripper_force",
-            1.0);
+            4.0);
 
     const double contact_wait_seconds =
         node->declare_parameter<double>(
@@ -503,6 +638,19 @@ int main(int argc, char** argv)
         node->declare_parameter<bool>(
             "attach_moveit_object",
             false);
+
+    if (bag_length <= 0.0 || bag_depth <= 0.0 || bag_height <= 0.0 ||
+        handle_outer_width <= 0.0 || handle_diameter <= 0.0 ||
+        handle_mount_overlap < 0.0 ||
+        handle_mount_overlap >= handle_diameter / 2.0)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Bag and handle dimensions must be positive, and "
+            "handle_mount_overlap must be smaller than the handle radius.");
+        rclcpp::shutdown();
+        return 1;
+    }
 
     /*
      * 在 executor 开始 spin 前创建 client、publisher 和 timer，
@@ -543,9 +691,9 @@ int main(int argc, char** argv)
     moveit::planning_interface::
         PlanningSceneInterface scene;
 
-    arm.detachObject("pick_cube");
+    arm.detachObject("takeaway_bag");
     scene.removeCollisionObjects(
-        {"pick_cube"});
+        {"takeaway_bag"});
 
     std::this_thread::sleep_for(500ms);
 
@@ -596,8 +744,18 @@ int main(int argc, char** argv)
 
     pregrasp_quaternion.normalize();
 
-    const auto grasp_orientation =
+    const auto named_pregrasp_orientation =
         tf2::toMsg(pregrasp_quaternion);
+
+    tf2::Quaternion horizontal_orientation;
+    horizontal_orientation.setRPY(0.0, grasp_pitch, 0.0);
+    tf2::Quaternion wrist_rotation;
+    wrist_rotation.setRPY(0.0, 0.0, wrist_roll);
+    tf2::Quaternion grasp_quaternion =
+        horizontal_orientation * wrist_rotation;
+    grasp_quaternion.normalize();
+    const auto grasp_orientation =
+        tf2::toMsg(grasp_quaternion);
 
     RCLCPP_INFO(
         node->get_logger(),
@@ -607,6 +765,18 @@ int main(int argc, char** argv)
         named_pregrasp_pose.position.x,
         named_pregrasp_pose.position.y,
         named_pregrasp_pose.position.z,
+        named_pregrasp_orientation.x,
+        named_pregrasp_orientation.y,
+        named_pregrasp_orientation.z,
+        named_pregrasp_orientation.w);
+
+    RCLCPP_INFO(
+        node->get_logger(),
+        "Using horizontal handle-grasp pitch %.3f rad and "
+        "joint6/TCP roll %.3f rad "
+        "(orientation=%.4f, %.4f, %.4f, %.4f)",
+        grasp_pitch,
+        wrist_roll,
         grasp_orientation.x,
         grasp_orientation.y,
         grasp_orientation.z,
@@ -628,20 +798,59 @@ int main(int argc, char** argv)
         return finish(1);
     }
 
-    geometry_msgs::msg::Pose grasp_pose;
-    grasp_pose.position.x = x;
-    grasp_pose.position.y = y;
-    grasp_pose.position.z =
-        z + grasp_offset_z;
-    grasp_pose.orientation =
+    geometry_msgs::msg::Pose handle_pose;
+    handle_pose.position.x =
+        bag_x + grasp_offset_x;
+    handle_pose.position.y =
+        bag_y + grasp_offset_y;
+    handle_pose.position.z =
+        bag_ground_z + bag_height +
+        handle_diameter / 2.0 -
+        handle_mount_overlap +
+        handle_outer_width / 2.0 +
+        grasp_offset_z;
+    handle_pose.orientation =
         grasp_orientation;
+
+    const tf2::Vector3 probe_direction =
+        tf2::quatRotate(
+            grasp_quaternion,
+            tf2::Vector3(0.0, 0.0, 1.0));
+
+    geometry_msgs::msg::Pose grasp_pose =
+        handle_pose;
+    grasp_pose.position.x +=
+        probe_direction.x() * grasp_insertion_depth;
+    grasp_pose.position.y +=
+        probe_direction.y() * grasp_insertion_depth;
+    grasp_pose.position.z +=
+        probe_direction.z() * grasp_insertion_depth;
+
+    RCLCPP_INFO(
+        node->get_logger(),
+        "Takeaway bag origin=(%.3f, %.3f, %.3f), "
+        "handle centre=(%.3f, %.3f, %.3f), "
+        "inserted TCP target=(%.3f, %.3f, %.3f)",
+        bag_x,
+        bag_y,
+        bag_ground_z,
+        handle_pose.position.x,
+        handle_pose.position.y,
+        handle_pose.position.z,
+        grasp_pose.position.x,
+        grasp_pose.position.y,
+        grasp_pose.position.z);
 
     geometry_msgs::msg::Pose
         target_pregrasp_pose =
             grasp_pose;
 
-    target_pregrasp_pose.position.z +=
-        approach_height;
+    target_pregrasp_pose.position.x -=
+        probe_direction.x() * approach_distance;
+    target_pregrasp_pose.position.y -=
+        probe_direction.y() * approach_distance;
+    target_pregrasp_pose.position.z -=
+        probe_direction.z() * approach_distance;
 
     geometry_msgs::msg::Pose lift_pose =
         grasp_pose;
@@ -651,7 +860,7 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "3. Moving to approach pose "
+        "3. Planning to horizontal rear approach pose "
         "(%.3f, %.3f, %.3f)",
         target_pregrasp_pose.position.x,
         target_pregrasp_pose.position.y,
@@ -670,7 +879,7 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "4. Moving straight down");
+        "4. Probing horizontally from rear to front");
 
     if (!moveCartesian(
             arm,
@@ -711,13 +920,20 @@ int main(int argc, char** argv)
     {
         RCLCPP_INFO(
             node->get_logger(),
-            "7. Attaching virtual cube in MoveIt");
+            "7. Attaching virtual takeaway bag in MoveIt");
 
-        if (!attachCubeToMoveIt(
+        if (!attachTakeawayBagToMoveIt(
                 scene,
-                x,
-                y,
-                z))
+                bag_x,
+                bag_y,
+                bag_ground_z,
+                bag_yaw,
+                bag_length,
+                bag_depth,
+                bag_height,
+                handle_outer_width,
+                handle_diameter,
+                handle_mount_overlap))
         {
             RCLCPP_WARN(
                 node->get_logger(),
@@ -793,9 +1009,9 @@ int main(int argc, char** argv)
 
     if (attach_moveit_object)
     {
-        arm.detachObject("pick_cube");
+        arm.detachObject("takeaway_bag");
         scene.removeCollisionObjects(
-            {"pick_cube"});
+            {"takeaway_bag"});
     }
 
     RCLCPP_INFO(
