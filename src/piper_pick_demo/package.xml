@@ -4,7 +4,7 @@
   <version>0.0.1</version>
 
   <description>
-    Piper Gazebo takeaway-bag handle pick with automatic position/effort controller switching.
+    Piper and Go2-platform Gazebo takeaway-bag handle pick demo.
   </description>
 
   <maintainer email="user@example.com">kaxia</maintainer>
@@ -31,6 +31,9 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>gazebo_ros</exec_depend>
   <exec_depend>gazebo_msgs</exec_depend>
+  <exec_depend>piper_gazebo</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

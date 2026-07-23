@@ -56,4 +56,12 @@ install(
   DESTINATION lib/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(
+    test_go2_scene_assets
+    test/test_go2_scene_assets.py
+  )
+endif()
+
 ament_package()

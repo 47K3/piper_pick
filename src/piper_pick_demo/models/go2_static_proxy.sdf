@@ -1,0 +1,198 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="go2_static_proxy">
+    <static>true</static>
+
+    <!--
+      Lightweight, self-contained Go2 proxy for the manipulation scene.
+      Its 0.70 x 0.31 x 0.40 m standing envelope follows Unitree's published
+      dimensions. The added mounting plate ends at z=0.44 m.
+
+      This proxy intentionally has no actuated leg joints or gait dynamics.
+      It represents robot occupancy, contact geometry and arm mounting height.
+    -->
+    <link name="go2_proxy_link">
+      <visual name="body_visual">
+        <pose>-0.02 0 0.325 0 0 0</pose>
+        <geometry>
+          <box><size>0.54 0.25 0.13</size></box>
+        </geometry>
+        <material>
+          <ambient>0.62 0.64 0.67 1</ambient>
+          <diffuse>0.78 0.80 0.82 1</diffuse>
+          <specular>0.25 0.25 0.25 1</specular>
+        </material>
+      </visual>
+      <collision name="body_collision">
+        <pose>-0.02 0 0.325 0 0 0</pose>
+        <geometry>
+          <box><size>0.54 0.25 0.13</size></box>
+        </geometry>
+      </collision>
+
+      <visual name="head_visual">
+        <pose>0.285 0 0.325 0 0 0</pose>
+        <geometry>
+          <box><size>0.15 0.25 0.15</size></box>
+        </geometry>
+        <material>
+          <ambient>0.12 0.13 0.14 1</ambient>
+          <diffuse>0.18 0.19 0.20 1</diffuse>
+          <specular>0.35 0.35 0.35 1</specular>
+        </material>
+      </visual>
+      <collision name="head_collision">
+        <pose>0.285 0 0.325 0 0 0</pose>
+        <geometry>
+          <box><size>0.15 0.25 0.15</size></box>
+        </geometry>
+      </collision>
+
+      <visual name="lidar_visual">
+        <pose>0.345 0 0.385 0 0 0</pose>
+        <geometry>
+          <cylinder><radius>0.045</radius><length>0.025</length></cylinder>
+        </geometry>
+        <material>
+          <ambient>0.03 0.03 0.035 1</ambient>
+          <diffuse>0.05 0.05 0.06 1</diffuse>
+          <specular>0.40 0.40 0.40 1</specular>
+        </material>
+      </visual>
+
+      <visual name="mount_plate_visual">
+        <pose>-0.06 0 0.415 0 0 0</pose>
+        <geometry>
+          <box><size>0.24 0.22 0.05</size></box>
+        </geometry>
+        <material>
+          <ambient>0.10 0.24 0.34 1</ambient>
+          <diffuse>0.13 0.38 0.55 1</diffuse>
+          <specular>0.35 0.35 0.35 1</specular>
+        </material>
+      </visual>
+      <collision name="mount_plate_collision">
+        <pose>-0.06 0 0.415 0 0 0</pose>
+        <geometry>
+          <box><size>0.24 0.22 0.05</size></box>
+        </geometry>
+      </collision>
+
+      <!-- Front-left leg. -->
+      <visual name="front_left_upper_visual">
+        <pose>0.235 0.125 0.235 0 0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+        <material><ambient>0.16 0.17 0.18 1</ambient><diffuse>0.24 0.25 0.27 1</diffuse></material>
+      </visual>
+      <collision name="front_left_upper_collision">
+        <pose>0.235 0.125 0.235 0 0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+      </collision>
+      <visual name="front_left_lower_visual">
+        <pose>0.285 0.125 0.095 0 -0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+        <material><ambient>0.08 0.085 0.09 1</ambient><diffuse>0.13 0.14 0.15 1</diffuse></material>
+      </visual>
+      <collision name="front_left_lower_collision">
+        <pose>0.285 0.125 0.095 0 -0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+      </collision>
+      <visual name="front_left_foot_visual">
+        <pose>0.302 0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+        <material><ambient>0.025 0.025 0.025 1</ambient><diffuse>0.04 0.04 0.04 1</diffuse></material>
+      </visual>
+      <collision name="front_left_foot_collision">
+        <pose>0.302 0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+      </collision>
+
+      <!-- Front-right leg. -->
+      <visual name="front_right_upper_visual">
+        <pose>0.235 -0.125 0.235 0 0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+        <material><ambient>0.16 0.17 0.18 1</ambient><diffuse>0.24 0.25 0.27 1</diffuse></material>
+      </visual>
+      <collision name="front_right_upper_collision">
+        <pose>0.235 -0.125 0.235 0 0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+      </collision>
+      <visual name="front_right_lower_visual">
+        <pose>0.285 -0.125 0.095 0 -0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+        <material><ambient>0.08 0.085 0.09 1</ambient><diffuse>0.13 0.14 0.15 1</diffuse></material>
+      </visual>
+      <collision name="front_right_lower_collision">
+        <pose>0.285 -0.125 0.095 0 -0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+      </collision>
+      <visual name="front_right_foot_visual">
+        <pose>0.302 -0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+        <material><ambient>0.025 0.025 0.025 1</ambient><diffuse>0.04 0.04 0.04 1</diffuse></material>
+      </visual>
+      <collision name="front_right_foot_collision">
+        <pose>0.302 -0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+      </collision>
+
+      <!-- Rear-left leg. -->
+      <visual name="rear_left_upper_visual">
+        <pose>-0.245 0.125 0.235 0 -0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+        <material><ambient>0.16 0.17 0.18 1</ambient><diffuse>0.24 0.25 0.27 1</diffuse></material>
+      </visual>
+      <collision name="rear_left_upper_collision">
+        <pose>-0.245 0.125 0.235 0 -0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+      </collision>
+      <visual name="rear_left_lower_visual">
+        <pose>-0.295 0.125 0.095 0 0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+        <material><ambient>0.08 0.085 0.09 1</ambient><diffuse>0.13 0.14 0.15 1</diffuse></material>
+      </visual>
+      <collision name="rear_left_lower_collision">
+        <pose>-0.295 0.125 0.095 0 0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+      </collision>
+      <visual name="rear_left_foot_visual">
+        <pose>-0.312 0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+        <material><ambient>0.025 0.025 0.025 1</ambient><diffuse>0.04 0.04 0.04 1</diffuse></material>
+      </visual>
+      <collision name="rear_left_foot_collision">
+        <pose>-0.312 0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+      </collision>
+
+      <!-- Rear-right leg. -->
+      <visual name="rear_right_upper_visual">
+        <pose>-0.245 -0.125 0.235 0 -0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+        <material><ambient>0.16 0.17 0.18 1</ambient><diffuse>0.24 0.25 0.27 1</diffuse></material>
+      </visual>
+      <collision name="rear_right_upper_collision">
+        <pose>-0.245 -0.125 0.235 0 -0.30 0</pose>
+        <geometry><box><size>0.055 0.045 0.18</size></box></geometry>
+      </collision>
+      <visual name="rear_right_lower_visual">
+        <pose>-0.295 -0.125 0.095 0 0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+        <material><ambient>0.08 0.085 0.09 1</ambient><diffuse>0.13 0.14 0.15 1</diffuse></material>
+      </visual>
+      <collision name="rear_right_lower_collision">
+        <pose>-0.295 -0.125 0.095 0 0.20 0</pose>
+        <geometry><box><size>0.045 0.040 0.18</size></box></geometry>
+      </collision>
+      <visual name="rear_right_foot_visual">
+        <pose>-0.312 -0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+        <material><ambient>0.025 0.025 0.025 1</ambient><diffuse>0.04 0.04 0.04 1</diffuse></material>
+      </visual>
+      <collision name="rear_right_foot_collision">
+        <pose>-0.312 -0.125 0.027 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.027</radius><length>0.065</length></cylinder></geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>
