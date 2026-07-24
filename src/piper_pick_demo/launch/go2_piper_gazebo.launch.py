@@ -101,6 +101,12 @@ def generate_launch_description():
             name="GAZEBO_MODEL_PATH",
             value=gazebo_model_path,
         ),
+        # The scene is fully local. Avoid blocking Gazebo startup on the
+        # legacy online model database when WSL has limited network access.
+        SetEnvironmentVariable(
+            name="GAZEBO_MODEL_DATABASE_URI",
+            value="",
+        ),
         piper_launch,
         # spawn_entity.py waits for Gazebo's factory service; the small delay
         # also keeps the startup log and entity creation order deterministic.

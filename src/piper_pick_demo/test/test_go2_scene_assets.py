@@ -208,6 +208,7 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertNotIn('"-J"', source)
         self.assertIn("SetEnvironmentVariable", source)
         self.assertIn('"GAZEBO_MODEL_PATH"', source)
+        self.assertIn('"GAZEBO_MODEL_DATABASE_URI"', source)
         self.assertIn("os.path.dirname(go2_share)", source)
 
     def test_scene_and_pick_launches_use_the_same_mount_height(self):
