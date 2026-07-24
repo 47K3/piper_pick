@@ -2,7 +2,11 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, TimerAction
+from launch.actions import (
+    IncludeLaunchDescription,
+    SetEnvironmentVariable,
+    TimerAction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
@@ -20,6 +24,12 @@ def generate_launch_description():
     demo_share = get_package_share_directory("piper_pick_demo")
     go2_share = get_package_share_directory("go2_description")
     piper_gazebo_share = get_package_share_directory("piper_gazebo")
+    gazebo_model_path = os.path.dirname(go2_share)
+    existing_model_path = os.environ.get("GAZEBO_MODEL_PATH")
+    if existing_model_path:
+        gazebo_model_path = os.pathsep.join(
+            (gazebo_model_path, existing_model_path)
+        )
 
     piper_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -84,6 +94,13 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        # Gazebo converts package://go2_description mesh URIs to
+        # model://go2_description. Add the parent of the package share
+        # directory so Gazebo Classic can resolve those converted URIs.
+        SetEnvironmentVariable(
+            name="GAZEBO_MODEL_PATH",
+            value=gazebo_model_path,
+        ),
         piper_launch,
         # spawn_entity.py waits for Gazebo's factory service; the small delay
         # also keeps the startup log and entity creation order deterministic.

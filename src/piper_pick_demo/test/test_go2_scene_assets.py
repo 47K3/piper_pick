@@ -133,14 +133,20 @@ class Go2SceneAssetTests(unittest.TestCase):
             )
 
     def test_static_go2_has_only_documented_scene_adaptations(self):
+        static_urdf_path = (
+            GO2_DESCRIPTION_ROOT
+            / "urdf/go2_description_static.urdf"
+        )
+        first_line = static_urdf_path.read_text(
+            encoding="utf-8"
+        ).splitlines()[0]
+        self.assertNotIn("encoding=", first_line)
+
         official_root = ElementTree.parse(
             GO2_DESCRIPTION_ROOT
             / "urdf/go2_description.urdf"
         ).getroot()
-        static_root = ElementTree.parse(
-            GO2_DESCRIPTION_ROOT
-            / "urdf/go2_description_static.urdf"
-        ).getroot()
+        static_root = ElementTree.parse(static_urdf_path).getroot()
 
         gazebo_elements = static_root.findall("gazebo")
         self.assertEqual(len(gazebo_elements), 1)
@@ -200,6 +206,9 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertIn('"-entity", "go2_official"', source)
         self.assertIn('"-z", GO2_BASE_WORLD_Z', source)
         self.assertNotIn('"-J"', source)
+        self.assertIn("SetEnvironmentVariable", source)
+        self.assertIn('"GAZEBO_MODEL_PATH"', source)
+        self.assertIn("os.path.dirname(go2_share)", source)
 
     def test_scene_and_pick_launches_use_the_same_mount_height(self):
         scene_height = _mount_height_constant(
