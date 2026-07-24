@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="piper_mount_plate">
+    <static>true</static>
+
+    <!--
+      Adapter plate between the official Go2 body and Piper. Its top remains
+      at world Z=0.44 m so the manipulation task keeps the original
+      base_link-relative target geometry.
+    -->
+    <link name="mount_plate_link">
+      <visual name="mount_plate_visual">
+        <pose>-0.06 0 0.415 0 0 0</pose>
+        <geometry>
+          <box><size>0.24 0.22 0.05</size></box>
+        </geometry>
+        <material>
+          <ambient>0.10 0.24 0.34 1</ambient>
+          <diffuse>0.13 0.38 0.55 1</diffuse>
+          <specular>0.35 0.35 0.35 1</specular>
+        </material>
+      </visual>
+      <collision name="mount_plate_collision">
+        <pose>-0.06 0 0.415 0 0 0</pose>
+        <geometry>
+          <box><size>0.24 0.22 0.05</size></box>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

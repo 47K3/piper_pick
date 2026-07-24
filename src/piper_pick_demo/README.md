@@ -5,10 +5,10 @@ is 25 x 15 x 10 cm, the total model mass is 300 g, and a segmented arch handle
 provides a horizontal grasp surface. Both the body and handle use an ODE
 friction coefficient of 0.8.
 
-The Go2 scene adds a self-contained static quadruped proxy under Piper and a
-0.44 m pickup platform under the bag. Piper's mounting plate and the pickup
-surface have the same world height, so the original base-relative grasp pose
-remains directly comparable with the ground-mounted baseline.
+The Go2 scene uses Unitree's official Go2 URDF and DAE meshes under Piper,
+plus a 0.44 m pickup platform under the bag. Piper's mounting plate and the
+pickup surface have the same world height, so the original base-relative
+grasp pose remains directly comparable with the ground-mounted baseline.
 
 ## Scene and model assumptions
 
@@ -29,12 +29,16 @@ remains directly comparable with the ground-mounted baseline.
   reachable while joint6 remains at pi/2.
 - `attach_moveit_object` is disabled by default so success depends on Gazebo
   contact physics rather than a virtual attachment.
-- The Go2 proxy uses Unitree's published
-  [70 x 31 x 40 cm standing envelope](https://www.unitree.com/go2/) and places
-  the added mounting surface at world Z = 0.44 m, 4 cm above that envelope.
-- The proxy is static and uses primitive collision geometry. It is suitable
-  for checking scene layout, arm reach, clearance, contact and coordinate
-  handling, but it does not simulate Go2 gait, suspension or body disturbance.
+- The Go2 links, joints, inertials, collision geometry and visual meshes come
+  from Unitree's official
+  [`unitree_ros`](https://github.com/unitreerobotics/unitree_ros) repository,
+  source commit `aa0f5c68b5aba347bad409e71b6430407da758d7`.
+- The Gazebo-specific derivative fixes the 12 leg joints in a crouched standing
+  pose (`hip=0`, `thigh=0.8 rad`, `calf=-1.6 rad`) and enables static mode.
+  The added Piper mounting surface remains at world Z = 0.44 m.
+- Static mode preserves the official articulated appearance and collision
+  layout for scene-clearance checks, but it does not simulate Go2 gait,
+  suspension, balance control or body disturbance.
 - The pickup-platform top is also at world Z = 0.44 m. Its centre is at
   (0.45, 0.0), while the bag remains at (0.32, 0.0) relative to `base_link`.
 
@@ -42,8 +46,8 @@ remains directly comparable with the ground-mounted baseline.
 
 Build and source the ROS 2 workspace. Then use three terminals.
 
-Terminal 1 starts Gazebo, the static Go2 proxy, its mounted Piper arm and the
-pickup platform:
+Terminal 1 starts Gazebo, the official static Go2 model, its mounted Piper arm
+and the pickup platform:
 
 ```bash
 ros2 launch piper_pick_demo go2_piper_gazebo.launch.py
@@ -95,8 +99,8 @@ force, dimensions and optional MoveIt attachment parameters are in
 
 ## 中文说明
 
-Go2 场景把 Piper 底座和外卖袋支撑面都设置在世界坐标 Z = 0.44 m。抓取程序仍以
-机械臂 `base_link` 为零点，因此不会把狗背高度重复加到 MoveIt 目标上。当前 Go2
-模型是用于占位、碰撞与高度对比的静态代理模型，不包含步态和机身晃动；若要研究
-动态行走时的抓取误差，需要后续接入完整 Go2 动力学模型、机身位姿反馈和在线目标
-更新。
+Go2 场景使用宇树官方 Go2 URDF 和 DAE 网格。Piper 底座和外卖袋支撑面都设置在
+世界坐标 Z = 0.44 m；抓取程序仍以机械臂 `base_link` 为零点，因此不会把狗背高度
+重复加到 MoveIt 目标上。当前 Go2 采用静态 Gazebo 模式和固定站立关节姿态，适合
+外观、占位、碰撞与高度对比，但不包含步态、平衡控制和机身晃动。若要研究动态行走
+时的抓取误差，需要后续接入完整 Go2 控制器、机身位姿反馈和在线目标更新。

@@ -7,12 +7,18 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 
-# The proxy's mounting plate and the pickup platform both end at this world Z.
+# The Piper mounting plate and pickup platform both end at this world Z.
 MOUNT_SURFACE_WORLD_Z = "0.44"
+
+# The official URDF's base link sits near the body centre. The static URDF
+# bakes in a 0.8/-1.6 rad thigh/calf standing pose; this base height puts the
+# feet at ground level and the body below the mounting plate.
+GO2_BASE_WORLD_Z = "0.32"
 
 
 def generate_launch_description():
     demo_share = get_package_share_directory("piper_pick_demo")
+    go2_share = get_package_share_directory("go2_description")
     piper_gazebo_share = get_package_share_directory("piper_gazebo")
 
     piper_launch = IncludeLaunchDescription(
@@ -36,11 +42,26 @@ def generate_launch_description():
         package="gazebo_ros",
         executable="spawn_entity.py",
         arguments=[
-            "-entity", "go2_static_proxy",
+            "-entity", "go2_official",
+            "-file", os.path.join(
+                go2_share,
+                "urdf",
+                "go2_description_static.urdf",
+            ),
+            "-z", GO2_BASE_WORLD_Z,
+        ],
+        output="screen",
+    )
+
+    spawn_mount_plate = Node(
+        package="gazebo_ros",
+        executable="spawn_entity.py",
+        arguments=[
+            "-entity", "piper_mount_plate",
             "-file", os.path.join(
                 demo_share,
                 "models",
-                "go2_static_proxy.sdf",
+                "piper_mount_plate.sdf",
             ),
         ],
         output="screen",
@@ -68,6 +89,10 @@ def generate_launch_description():
         # also keeps the startup log and entity creation order deterministic.
         TimerAction(
             period=1.0,
-            actions=[spawn_go2, spawn_pickup_platform],
+            actions=[
+                spawn_go2,
+                spawn_mount_plate,
+                spawn_pickup_platform,
+            ],
         ),
     ])

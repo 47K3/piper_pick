@@ -7,7 +7,17 @@ from xml.etree import ElementTree
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = PACKAGE_ROOT.parents[1]
+GO2_DESCRIPTION_ROOT = REPOSITORY_ROOT / "src/go2_description"
 MOUNT_HEIGHT = 0.44
+OFFICIAL_GO2_MESHES = {
+    "base.dae",
+    "calf.dae",
+    "calf_mirror.dae",
+    "foot.dae",
+    "hip.dae",
+    "thigh.dae",
+    "thigh_mirror.dae",
+}
 
 
 def _read(relative_path):
@@ -40,6 +50,16 @@ def _mount_height_constant(relative_path):
     return float(match.group(1))
 
 
+def _remove_formatting_whitespace(element):
+    if element.text is not None and not element.text.strip():
+        element.text = None
+    if element.tail is not None and not element.tail.strip():
+        element.tail = None
+
+    for child in element:
+        _remove_formatting_whitespace(child)
+
+
 class Go2SceneAssetTests(unittest.TestCase):
     def test_launch_files_are_valid_python(self):
         launch_files = [
@@ -58,21 +78,21 @@ class Go2SceneAssetTests(unittest.TestCase):
             )
 
     def test_scene_models_are_static_and_well_formed(self):
-        go2 = _model_root("models/go2_static_proxy.sdf")
+        mount = _model_root("models/piper_mount_plate.sdf")
         platform = _model_root("models/pickup_platform.sdf")
 
-        self.assertIsNotNone(go2)
+        self.assertIsNotNone(mount)
         self.assertIsNotNone(platform)
-        self.assertEqual(go2.findtext("static"), "true")
+        self.assertEqual(mount.findtext("static"), "true")
         self.assertEqual(platform.findtext("static"), "true")
 
     def test_mount_and_pickup_surfaces_are_aligned(self):
-        go2 = _model_root("models/go2_static_proxy.sdf")
+        mount = _model_root("models/piper_mount_plate.sdf")
         platform = _model_root("models/pickup_platform.sdf")
 
         self.assertAlmostEqual(
             _box_top(
-                go2,
+                mount,
                 "collision",
                 "mount_plate_collision",
             ),
@@ -86,6 +106,100 @@ class Go2SceneAssetTests(unittest.TestCase):
             ),
             MOUNT_HEIGHT,
         )
+
+    def test_official_go2_urdf_and_meshes_are_vendored(self):
+        urdf_path = (
+            GO2_DESCRIPTION_ROOT
+            / "urdf/go2_description.urdf"
+        )
+        root = ElementTree.parse(urdf_path).getroot()
+
+        self.assertEqual(root.tag, "robot")
+        self.assertEqual(root.get("name"), "go2_description")
+
+        mesh_uris = {
+            mesh.get("filename")
+            for mesh in root.findall(".//mesh")
+        }
+        expected_uris = {
+            f"package://go2_description/dae/{mesh_name}"
+            for mesh_name in OFFICIAL_GO2_MESHES
+        }
+        self.assertEqual(mesh_uris, expected_uris)
+
+        for mesh_name in OFFICIAL_GO2_MESHES:
+            self.assertTrue(
+                (GO2_DESCRIPTION_ROOT / "dae" / mesh_name).is_file()
+            )
+
+    def test_static_go2_has_only_documented_scene_adaptations(self):
+        official_root = ElementTree.parse(
+            GO2_DESCRIPTION_ROOT
+            / "urdf/go2_description.urdf"
+        ).getroot()
+        static_root = ElementTree.parse(
+            GO2_DESCRIPTION_ROOT
+            / "urdf/go2_description_static.urdf"
+        ).getroot()
+
+        gazebo_elements = static_root.findall("gazebo")
+        self.assertEqual(len(gazebo_elements), 1)
+        self.assertEqual(
+            gazebo_elements[0].findtext("static"),
+            "true",
+        )
+        static_root.remove(gazebo_elements[0])
+
+        standing_rpy = {
+            "hip": "0 0 0",
+            "thigh": "0 0.8 0",
+            "calf": "0 -1.6 0",
+        }
+
+        for leg_name in ("FL", "FR", "RL", "RR"):
+            for joint_kind, expected_rpy in standing_rpy.items():
+                joint_name = f"{leg_name}_{joint_kind}_joint"
+                official_joint = official_root.find(
+                    f"./joint[@name='{joint_name}']"
+                )
+                static_joint = static_root.find(
+                    f"./joint[@name='{joint_name}']"
+                )
+                self.assertIsNotNone(official_joint)
+                self.assertIsNotNone(static_joint)
+                self.assertEqual(official_joint.get("type"), "revolute")
+                self.assertEqual(static_joint.get("type"), "fixed")
+                self.assertEqual(
+                    static_joint.find("origin").get("rpy"),
+                    expected_rpy,
+                )
+                self.assertIsNone(static_joint.find("axis"))
+                self.assertIsNone(static_joint.find("limit"))
+
+                official_joint.set("type", "fixed")
+                official_joint.find("origin").set("rpy", expected_rpy)
+                official_joint.remove(official_joint.find("axis"))
+                official_joint.remove(official_joint.find("limit"))
+
+        _remove_formatting_whitespace(official_root)
+        _remove_formatting_whitespace(static_root)
+
+        self.assertEqual(
+            ElementTree.tostring(static_root),
+            ElementTree.tostring(official_root),
+        )
+
+    def test_go2_launch_uses_official_model_and_standing_pose(self):
+        source = _read("launch/go2_piper_gazebo.launch.py")
+
+        self.assertIn(
+            'get_package_share_directory("go2_description")',
+            source,
+        )
+        self.assertIn('"go2_description_static.urdf"', source)
+        self.assertIn('"-entity", "go2_official"', source)
+        self.assertIn('"-z", GO2_BASE_WORLD_Z', source)
+        self.assertNotIn('"-J"', source)
 
     def test_scene_and_pick_launches_use_the_same_mount_height(self):
         scene_height = _mount_height_constant(
