@@ -2,11 +2,80 @@
 
 [CN](README.MD)
 
-## Takeaway-bag handle pick
+## Go2-mounted takeaway-bag pick-and-place experiment
 
-For the Gazebo task that lifts a 25 x 15 x 10 cm, 300 g simulated takeaway
-bag by its horizontal handle, see the
-[piper_pick_demo guide](src/piper_pick_demo/README.md).
+This branch provides a complete Gazebo Classic experiment. A Piper arm mounted
+on a static Unitree Go2 picks a 20 x 10 x 10 cm, 300 g takeaway bag from a
+height-adjustable pickup platform, transports it to the platform on Go2's left,
+releases it, retreats, and returns home. The experiment is simulation-only and
+does not require a CAN adapter or physical arm. See the
+[complete piper_pick_demo guide](src/piper_pick_demo/README.md) for the design,
+coordinate conventions, parameters, random trials, and troubleshooting.
+
+### What changed on this branch
+
+- Added the official Go2 URDF/DAE assets with an integrated Piper saddle,
+  pedestal, and mounting flange.
+- Added replaceable pickup and fixed drop platforms plus a 20 x 10 x 10 cm bag
+  with a 300 g inertia, reinforced handle contacts, and a flat grasp strap.
+- Added a releasable Gazebo stable-grasp plugin for reliable transport after
+  the force-controlled physical close.
+- Extended the task through homing, pregrasp, horizontal probing, force grasp,
+  20 cm lift, hold test, side transfer, release, retreat, and final homing.
+- Added deterministic mounted-scene collision geometry, corrected MoveIt joint
+  limits, longer KDL searches, random scene generation, and automated tests.
+- Set carry/place velocity and acceleration scaling to `0.04` and `0.004`;
+  the vertical lift remains at `0.10` and `0.01`.
+
+### Build
+
+Ubuntu 22.04 with ROS 2 Humble, Gazebo Classic, MoveIt 2, and ros2_control is
+required. From the repository root:
+
+```bash
+source /opt/ros/humble/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install
+source install/setup.bash
+```
+
+### Run a fixed trial
+
+Source `/opt/ros/humble/setup.bash` and `<repository>/install/setup.bash` in
+each terminal, then start these commands in order:
+
+```bash
+# Terminal 1: Gazebo, Go2, Piper, controllers, and platforms
+ros2 launch piper_pick_demo go2_piper_gazebo.launch.py
+
+# Terminal 2: MoveIt and RViz
+ros2 launch piper_with_gripper_moveit piper_moveit.launch.py
+
+# Terminal 3, after MoveIt prints "You can start planning now!"
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=false
+```
+
+`Pick-place-home cycle completed` followed by exit code 0 means the complete
+trial succeeded. Inspect the final state with:
+
+```bash
+gz model -m takeaway_bag -p
+ros2 topic echo /joint_states --once
+```
+
+The fixed drop target is world `(X=0.20, Y=0.50, Z=0.30 m)`. For a new random
+trial or an exactly reproducible one:
+
+```bash
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=true random_seed:=-1
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=true random_seed:=12345
+```
+
+Wait for the previous trial to complete its final homing before starting the
+next one. The package guide documents the supported ranges and reset commands.
 
 ![ubuntu](https://img.shields.io/badge/Ubuntu-22.04-orange.svg)
 

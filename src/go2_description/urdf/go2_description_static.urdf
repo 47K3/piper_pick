@@ -734,10 +734,144 @@
   </joint>
   <link name="front_camera">
   </link>
+
+  <!--
+    Low-profile Piper adapter inspired by the centred mounting layout used by
+    LeggedManip_Lab's Go2-Piper asset.  The layered capsule saddle follows the
+    Go2 body instead of hiding it inside a large rectangular block.  Its top
+    is 0.12 m above the Go2 base frame, matching the Piper spawn height used by
+    piper_pick_demo.
+
+    These parts are deliberately primitive geometry: they render cleanly in
+    both RViz and Gazebo and do not add another external mesh dependency.
+  -->
+  <material name="mount_graphite">
+    <color rgba="0.035 0.045 0.055 1" />
+  </material>
+  <material name="mount_shell">
+    <color rgba="0.90 0.93 0.95 1" />
+  </material>
+  <material name="mount_piper_blue">
+    <color rgba="0.792157 0.819608 0.933333 1" />
+  </material>
+  <material name="mount_accent">
+    <color rgba="0.22 0.26 0.31 1" />
+  </material>
+  <material name="mount_fastener">
+    <color rgba="0.66 0.69 0.72 1" />
+  </material>
+
+  <link name="piper_mount">
+    <inertial>
+      <origin xyz="0 0 0.029" rpy="0 0 0" />
+      <mass value="0.35" />
+      <inertia ixx="0.00050" ixy="0" ixz="0" iyy="0.00110" iyz="0" izz="0.00130" />
+    </inertial>
+
+    <!-- Thin vibration-isolating gasket against the Go2 body. -->
+    <visual name="saddle_gasket_center">
+      <origin xyz="0 0 0.003" rpy="0 0 0" />
+      <geometry><box size="0.14 0.104 0.006" /></geometry>
+      <material name="mount_graphite" />
+    </visual>
+    <visual name="saddle_gasket_front">
+      <origin xyz="0.07 0 0.003" rpy="0 0 0" />
+      <geometry><cylinder radius="0.052" length="0.006" /></geometry>
+      <material name="mount_graphite" />
+    </visual>
+    <visual name="saddle_gasket_rear">
+      <origin xyz="-0.07 0 0.003" rpy="0 0 0" />
+      <geometry><cylinder radius="0.052" length="0.006" /></geometry>
+      <material name="mount_graphite" />
+    </visual>
+
+    <!-- Rounded light-alloy saddle; the three pieces read as one capsule. -->
+    <visual name="saddle_shell_center">
+      <origin xyz="0 0 0.011" rpy="0 0 0" />
+      <geometry><box size="0.14 0.112 0.014" /></geometry>
+      <material name="mount_shell" />
+    </visual>
+    <visual name="saddle_shell_front">
+      <origin xyz="0.07 0 0.011" rpy="0 0 0" />
+      <geometry><cylinder radius="0.056" length="0.014" /></geometry>
+      <material name="mount_shell" />
+    </visual>
+    <visual name="saddle_shell_rear">
+      <origin xyz="-0.07 0 0.011" rpy="0 0 0" />
+      <geometry><cylinder radius="0.056" length="0.014" /></geometry>
+      <material name="mount_shell" />
+    </visual>
+
+    <!-- Compact central pedestal and contrasting lower trim ring. -->
+    <visual name="pedestal">
+      <origin xyz="0 0 0.038" rpy="0 0 0" />
+      <geometry><cylinder radius="0.043" length="0.040" /></geometry>
+      <material name="mount_piper_blue" />
+    </visual>
+    <visual name="pedestal_accent_ring">
+      <origin xyz="0 0 0.023" rpy="0 0 0" />
+      <geometry><cylinder radius="0.046" length="0.006" /></geometry>
+      <material name="mount_accent" />
+    </visual>
+    <visual name="top_flange">
+      <origin xyz="0 0 0.0595" rpy="0 0 0" />
+      <geometry><cylinder radius="0.055" length="0.007" /></geometry>
+      <material name="mount_shell" />
+    </visual>
+
+    <!-- Four visible fasteners give the saddle a manufactured appearance. -->
+    <visual name="fastener_front_left">
+      <origin xyz="0.085 0.037 0.020" rpy="0 0 0" />
+      <geometry><cylinder radius="0.005" length="0.004" /></geometry>
+      <material name="mount_fastener" />
+    </visual>
+    <visual name="fastener_front_right">
+      <origin xyz="0.085 -0.037 0.020" rpy="0 0 0" />
+      <geometry><cylinder radius="0.005" length="0.004" /></geometry>
+      <material name="mount_fastener" />
+    </visual>
+    <visual name="fastener_rear_left">
+      <origin xyz="-0.085 0.037 0.020" rpy="0 0 0" />
+      <geometry><cylinder radius="0.005" length="0.004" /></geometry>
+      <material name="mount_fastener" />
+    </visual>
+    <visual name="fastener_rear_right">
+      <origin xyz="-0.085 -0.037 0.020" rpy="0 0 0" />
+      <geometry><cylinder radius="0.005" length="0.004" /></geometry>
+      <material name="mount_fastener" />
+    </visual>
+
+    <!-- Simple collision hulls keep the decorative geometry inexpensive. -->
+    <collision name="saddle_collision">
+      <origin xyz="0 0 0.011" rpy="0 0 0" />
+      <geometry><box size="0.252 0.112 0.014" /></geometry>
+    </collision>
+    <collision name="pedestal_collision">
+      <origin xyz="0 0 0.038" rpy="0 0 0" />
+      <geometry><cylinder radius="0.043" length="0.040" /></geometry>
+    </collision>
+    <collision name="top_flange_collision">
+      <origin xyz="0 0 0.0595" rpy="0 0 0" />
+      <geometry><cylinder radius="0.055" length="0.007" /></geometry>
+    </collision>
+  </link>
+
+  <joint name="piper_mount_joint" type="fixed">
+    <!-- Official Go2 body collision top is z=0.057 m in the base frame. -->
+    <origin xyz="0 0 0.057" rpy="0 0 0" />
+    <parent link="base" />
+    <child link="piper_mount" />
+  </joint>
+
+  <!-- Gazebo Classic needs an explicit script material for URDF primitives. -->
+  <gazebo reference="piper_mount">
+    <material>Gazebo/White</material>
+  </gazebo>
+
   <!--
     Gazebo manipulation-scene adaptation. The 12 leg joints are fixed in a
-    standing pose; official links, inertials, collision geometry, visuals,
-    and mesh URIs are unchanged.
+    standing pose and the removable Piper adapter above is added; all official
+    links, inertials, collision geometry, visuals, and mesh URIs are unchanged.
   -->
   <gazebo>
     <static>true</static>

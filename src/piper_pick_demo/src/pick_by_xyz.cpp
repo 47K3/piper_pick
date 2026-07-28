@@ -2,7 +2,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,11 +19,13 @@
 
 #include <geometry_msgs/msg/pose.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
+#include <std_srvs/srv/set_bool.hpp>
 
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/planning_scene_interface/planning_scene_interface.h>
 
 #include <moveit_msgs/msg/attached_collision_object.hpp>
+#include <moveit_msgs/msg/collision_object.hpp>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 
@@ -33,6 +37,109 @@ using namespace std::chrono_literals;
 
 using MoveGroupInterface =
     moveit::planning_interface::MoveGroupInterface;
+
+struct BoxObstacle
+{
+    std::string id;
+    double x;
+    double y;
+    double z;
+    double size_x;
+    double size_y;
+    double size_z;
+};
+
+struct CylinderObstacle
+{
+    std::string id;
+    double x;
+    double y;
+    double z;
+    double radius;
+    double height;
+};
+
+static moveit_msgs::msg::CollisionObject makeBoxObstacle(
+    const std::string& frame_id,
+    const BoxObstacle& obstacle)
+{
+    moveit_msgs::msg::CollisionObject object;
+    object.header.frame_id = frame_id;
+    object.id = obstacle.id;
+
+    shape_msgs::msg::SolidPrimitive primitive;
+    primitive.type = shape_msgs::msg::SolidPrimitive::BOX;
+    primitive.dimensions = {
+        obstacle.size_x,
+        obstacle.size_y,
+        obstacle.size_z
+    };
+
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = obstacle.x;
+    pose.position.y = obstacle.y;
+    pose.position.z = obstacle.z;
+    pose.orientation.w = 1.0;
+
+    object.primitives.push_back(primitive);
+    object.primitive_poses.push_back(pose);
+    object.operation =
+        moveit_msgs::msg::CollisionObject::ADD;
+    return object;
+}
+
+static moveit_msgs::msg::CollisionObject makeCylinderObstacle(
+    const std::string& frame_id,
+    const CylinderObstacle& obstacle)
+{
+    moveit_msgs::msg::CollisionObject object;
+    object.header.frame_id = frame_id;
+    object.id = obstacle.id;
+
+    shape_msgs::msg::SolidPrimitive primitive;
+    primitive.type = shape_msgs::msg::SolidPrimitive::CYLINDER;
+    primitive.dimensions = {
+        obstacle.height,
+        obstacle.radius
+    };
+
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = obstacle.x;
+    pose.position.y = obstacle.y;
+    pose.position.z = obstacle.z;
+    pose.orientation.w = 1.0;
+
+    object.primitives.push_back(primitive);
+    object.primitive_poses.push_back(pose);
+    object.operation =
+        moveit_msgs::msg::CollisionObject::ADD;
+    return object;
+}
+
+static bool applyMountedSceneCollisionGeometry(
+    moveit::planning_interface::PlanningSceneInterface& scene,
+    const BoxObstacle& go2_body,
+    const CylinderObstacle& mount,
+    const BoxObstacle& platform,
+    const BoxObstacle& drop_platform,
+    bool include_drop_platform)
+{
+    constexpr const char* frame_id = "base_link";
+
+    std::vector<moveit_msgs::msg::CollisionObject> objects{
+        makeBoxObstacle(frame_id, go2_body),
+        makeCylinderObstacle(frame_id, mount),
+        makeBoxObstacle(frame_id, platform)
+    };
+
+    if (include_drop_platform)
+    {
+        objects.push_back(
+            makeBoxObstacle(frame_id, drop_platform));
+    }
+
+    return scene.applyCollisionObjects(objects);
+}
 
 static bool planAndExecuteNamedTarget(
     MoveGroupInterface& group,
@@ -52,6 +159,35 @@ static bool planAndExecuteNamedTarget(
         return false;
     }
 
+    const auto current_values =
+        group.getCurrentJointValues();
+    const auto joint_names =
+        group.getJointNames();
+    const auto target_values =
+        group.getNamedTargetValues(target_name);
+
+    bool already_at_target =
+        current_values.size() == joint_names.size();
+    for (std::size_t index = 0;
+         already_at_target && index < joint_names.size();
+         ++index)
+    {
+        const auto target =
+            target_values.find(joint_names[index]);
+        already_at_target =
+            target != target_values.end() &&
+            std::abs(current_values[index] - target->second) < 1.0e-3;
+    }
+
+    if (already_at_target)
+    {
+        RCLCPP_INFO(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Arm is already at named target '%s'.",
+            target_name.c_str());
+        return true;
+    }
+
     MoveGroupInterface::Plan plan;
 
     if (group.plan(plan) !=
@@ -62,6 +198,115 @@ static bool planAndExecuteNamedTarget(
             "Failed to plan to named target '%s'.",
             target_name.c_str());
         return false;
+    }
+
+    const bool executed =
+        group.execute(plan) ==
+        moveit::core::MoveItErrorCode::SUCCESS;
+
+    group.stop();
+    return executed;
+}
+
+static bool planAndExecuteJointTarget(
+    MoveGroupInterface& group,
+    const std::map<std::string, double>& target_values,
+    double maximum_joint6_delta = -1.0)
+{
+    group.stop();
+    group.clearPoseTargets();
+    group.setStartStateToCurrentState();
+
+    if (!group.setJointValueTarget(target_values))
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Preset joint target violates the arm joint bounds.");
+        return false;
+    }
+
+    MoveGroupInterface::Plan plan;
+    if (group.plan(plan) !=
+        moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Failed to plan to the preset arm joint target.");
+        return false;
+    }
+
+    if (maximum_joint6_delta > 0.0)
+    {
+        const auto& joint_trajectory =
+            plan.trajectory_.joint_trajectory;
+        const auto joint6_name = std::find(
+            joint_trajectory.joint_names.begin(),
+            joint_trajectory.joint_names.end(),
+            "joint6");
+
+        if (joint6_name == joint_trajectory.joint_names.end() ||
+            joint_trajectory.points.empty())
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Cannot verify wrist motion in the planned trajectory.");
+            return false;
+        }
+
+        const std::size_t joint6_index =
+            static_cast<std::size_t>(std::distance(
+                joint_trajectory.joint_names.begin(),
+                joint6_name));
+        const auto& first_positions =
+            joint_trajectory.points.front().positions;
+
+        if (joint6_index >= first_positions.size())
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Planned trajectory has no joint6 position data.");
+            return false;
+        }
+
+        const double start_joint6 =
+            first_positions[joint6_index];
+        double end_joint6 = start_joint6;
+        double largest_joint6_delta = 0.0;
+
+        for (const auto& point : joint_trajectory.points)
+        {
+            if (joint6_index >= point.positions.size())
+            {
+                RCLCPP_ERROR(
+                    rclcpp::get_logger("pick_takeaway_bag"),
+                    "Planned trajectory has incomplete joint6 data.");
+                return false;
+            }
+
+            end_joint6 = point.positions[joint6_index];
+            largest_joint6_delta = std::max(
+                largest_joint6_delta,
+                std::abs(end_joint6 - start_joint6));
+        }
+
+        RCLCPP_INFO(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Carry wrist check: joint6 start=%.3f, end=%.3f, "
+            "maximum delta=%.3f rad (limit=%.3f rad)",
+            start_joint6,
+            end_joint6,
+            largest_joint6_delta,
+            maximum_joint6_delta);
+
+        if (largest_joint6_delta > maximum_joint6_delta)
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Refusing to execute carry trajectory because joint6 "
+                "would rotate %.3f rad and destabilize the grasp.",
+                largest_joint6_delta);
+            return false;
+        }
     }
 
     const bool executed =
@@ -103,7 +348,9 @@ static bool planAndExecutePose(
 static bool moveCartesian(
     MoveGroupInterface& group,
     const geometry_msgs::msg::Pose& target,
-    double minimum_fraction = 0.95)
+    double minimum_fraction = 0.95,
+    double velocity_scaling_factor = 1.0,
+    double acceleration_scaling_factor = 1.0)
 {
     group.stop();
     group.clearPoseTargets();
@@ -136,12 +383,136 @@ static bool moveCartesian(
         return false;
     }
 
+    const double time_stretch = std::max(
+        1.0 / velocity_scaling_factor,
+        1.0 / std::sqrt(acceleration_scaling_factor));
+    if (time_stretch > 1.0)
+    {
+        const double effective_velocity_scale = 1.0 / time_stretch;
+        const double effective_acceleration_scale =
+            effective_velocity_scale * effective_velocity_scale;
+
+        for (auto& point : trajectory.joint_trajectory.points)
+        {
+            const double original_seconds =
+                static_cast<double>(point.time_from_start.sec) +
+                static_cast<double>(point.time_from_start.nanosec) * 1.0e-9;
+            const auto scaled_nanoseconds =
+                static_cast<std::int64_t>(std::llround(
+                    original_seconds * time_stretch * 1.0e9));
+            point.time_from_start.sec = static_cast<std::int32_t>(
+                scaled_nanoseconds / 1000000000LL);
+            point.time_from_start.nanosec = static_cast<std::uint32_t>(
+                scaled_nanoseconds % 1000000000LL);
+
+            for (double& velocity : point.velocities)
+            {
+                velocity *= effective_velocity_scale;
+            }
+            for (double& acceleration : point.accelerations)
+            {
+                acceleration *= effective_acceleration_scale;
+            }
+        }
+
+        RCLCPP_INFO(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Cartesian trajectory slowed: velocity scale=%.3f, "
+            "acceleration scale=%.3f, time stretch=%.1fx",
+            effective_velocity_scale,
+            effective_acceleration_scale,
+            time_stretch);
+    }
+
     const bool executed =
         group.execute(trajectory) ==
         moveit::core::MoveItErrorCode::SUCCESS;
 
     group.stop();
     return executed;
+}
+
+static geometry_msgs::msg::Pose interpolatePose(
+    const geometry_msgs::msg::Pose& start,
+    const geometry_msgs::msg::Pose& target,
+    double fraction)
+{
+    geometry_msgs::msg::Pose pose;
+    pose.position.x =
+        start.position.x +
+        fraction * (target.position.x - start.position.x);
+    pose.position.y =
+        start.position.y +
+        fraction * (target.position.y - start.position.y);
+    pose.position.z =
+        start.position.z +
+        fraction * (target.position.z - start.position.z);
+
+    tf2::Quaternion start_quaternion;
+    tf2::Quaternion target_quaternion;
+    tf2::fromMsg(start.orientation, start_quaternion);
+    tf2::fromMsg(target.orientation, target_quaternion);
+    start_quaternion.normalize();
+    target_quaternion.normalize();
+
+    tf2::Quaternion interpolated =
+        start_quaternion.slerp(target_quaternion, fraction);
+    interpolated.normalize();
+    pose.orientation = tf2::toMsg(interpolated);
+    return pose;
+}
+
+static bool moveCartesianInSegments(
+    MoveGroupInterface& group,
+    const geometry_msgs::msg::Pose& start,
+    const geometry_msgs::msg::Pose& target,
+    int segment_count,
+    const std::string& motion_name)
+{
+    for (int segment = 1; segment <= segment_count; ++segment)
+    {
+        const double fraction =
+            static_cast<double>(segment) /
+            static_cast<double>(segment_count);
+        const auto waypoint =
+            interpolatePose(start, target, fraction);
+
+        RCLCPP_INFO(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "%s segment %d/%d: TCP z=%.3f",
+            motion_name.c_str(),
+            segment,
+            segment_count,
+            waypoint.position.z);
+
+        if (!moveCartesian(group, waypoint))
+        {
+            RCLCPP_WARN(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "%s segment %d/%d was rejected; refreshing the current "
+                "joint state and retrying once.",
+                motion_name.c_str(),
+                segment,
+                segment_count);
+            std::this_thread::sleep_for(250ms);
+
+            if (!moveCartesian(group, waypoint))
+            {
+                return false;
+            }
+        }
+
+        // Let the 50 Hz joint-state monitor observe the controller endpoint
+        // before computing the next segment. Without this short settling
+        // window, MoveIt can reject the next trajectory at joint6 even after
+        // the controller reported success.
+        if (segment < segment_count)
+        {
+            std::this_thread::sleep_for(250ms);
+        }
+    }
+
+    return true;
 }
 
 static bool setGripperPosition(
@@ -487,6 +858,49 @@ private:
         grasp_force_{0.0};
 };
 
+static bool setGazeboGraspLock(
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr& client,
+    bool attached)
+{
+    if (!client->wait_for_service(3s))
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Gazebo stable-grasp service is unavailable.");
+        return false;
+    }
+
+    auto request =
+        std::make_shared<std_srvs::srv::SetBool::Request>();
+    request->data = attached;
+
+  auto future = client->async_send_request(request);
+    if (future.wait_for(4s) != std::future_status::ready)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Gazebo stable-grasp service timed out.");
+        return false;
+    }
+
+    const auto response = future.get();
+    if (!response || !response->success)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Gazebo stable-grasp request failed: %s",
+            response ? response->message.c_str() : "null response");
+        return false;
+    }
+
+    RCLCPP_INFO(
+        node->get_logger(),
+        "Gazebo stable-grasp: %s",
+        response->message.c_str());
+    return true;
+}
+
 int main(int argc, char** argv)
 {
     rclcpp::init(argc, argv);
@@ -507,10 +921,20 @@ int main(int argc, char** argv)
             "pregrasp_named_target",
             "takeaway_bag_pregrasp");
 
+    const bool return_to_zero_before_pick =
+        node->declare_parameter<bool>(
+            "return_to_zero_before_pick",
+            false);
+
+    const std::string zero_named_target =
+        node->declare_parameter<std::string>(
+            "zero_named_target",
+            "zero");
+
     const double bag_x =
         node->declare_parameter<double>(
             "bag_x",
-            0.32);
+            0.47);
 
     const double bag_y =
         node->declare_parameter<double>(
@@ -527,6 +951,68 @@ int main(int argc, char** argv)
             "bag_yaw",
             1.57079632679);
 
+    const double workspace_min_x =
+        node->declare_parameter<double>(
+            "workspace_min_x", -0.55);
+    const double workspace_min_y =
+        node->declare_parameter<double>(
+            "workspace_min_y", -0.55);
+    const double workspace_min_z =
+        node->declare_parameter<double>(
+            "workspace_min_z", -0.10);
+    const double workspace_max_x =
+        node->declare_parameter<double>(
+            "workspace_max_x", 0.70);
+    const double workspace_max_y =
+        node->declare_parameter<double>(
+            "workspace_max_y", 0.55);
+    const double workspace_max_z =
+        node->declare_parameter<double>(
+            "workspace_max_z", 0.75);
+
+    const bool add_mounted_scene_collision =
+        node->declare_parameter<bool>(
+            "add_mounted_scene_collision", true);
+
+    const BoxObstacle go2_body{
+        "go2_body_keepout",
+        node->declare_parameter<double>("go2_body_x", 0.0),
+        node->declare_parameter<double>("go2_body_y", 0.0),
+        node->declare_parameter<double>("go2_body_z", -0.12),
+        node->declare_parameter<double>("go2_body_size_x", 0.3762),
+        node->declare_parameter<double>("go2_body_size_y", 0.0935),
+        node->declare_parameter<double>("go2_body_size_z", 0.114)
+    };
+
+    const CylinderObstacle mount{
+        "piper_mount_keepout",
+        node->declare_parameter<double>("mount_x", 0.0),
+        node->declare_parameter<double>("mount_y", 0.0),
+        node->declare_parameter<double>("mount_z", -0.033),
+        node->declare_parameter<double>("mount_radius", 0.055),
+        node->declare_parameter<double>("mount_height", 0.060)
+    };
+
+    const BoxObstacle platform{
+        "pickup_platform_surface",
+        node->declare_parameter<double>("platform_x", 0.60),
+        node->declare_parameter<double>("platform_y", 0.0),
+        node->declare_parameter<double>("platform_z", -0.02),
+        node->declare_parameter<double>("platform_size_x", 0.45),
+        node->declare_parameter<double>("platform_size_y", 0.42),
+        node->declare_parameter<double>("platform_size_z", 0.04)
+    };
+
+    const BoxObstacle drop_platform{
+        "drop_platform_surface",
+        node->declare_parameter<double>("drop_platform_x", 0.20),
+        node->declare_parameter<double>("drop_platform_y", 0.50),
+        node->declare_parameter<double>("drop_platform_z", -0.16),
+        node->declare_parameter<double>("drop_platform_size_x", 0.45),
+        node->declare_parameter<double>("drop_platform_size_y", 0.42),
+        node->declare_parameter<double>("drop_platform_size_z", 0.04)
+    };
+
     const double bag_length =
         node->declare_parameter<double>(
             "bag_length",
@@ -535,7 +1021,7 @@ int main(int argc, char** argv)
     const double bag_depth =
         node->declare_parameter<double>(
             "bag_depth",
-            0.15);
+            0.0);
 
     const double bag_height =
         node->declare_parameter<double>(
@@ -582,6 +1068,11 @@ int main(int argc, char** argv)
             "wrist_roll",
             1.57079632679);
 
+    const double reference_bag_yaw =
+        node->declare_parameter<double>(
+            "reference_bag_yaw",
+            1.57079632679);
+
     const double approach_distance =
         node->declare_parameter<double>(
             "approach_distance",
@@ -592,13 +1083,125 @@ int main(int argc, char** argv)
             "grasp_insertion_depth",
             0.04);
 
-    /*
-     * 第一次测试只抬升3 cm，避免此前15 cm笛卡尔路径不完整。
-     */
+    /* 抓稳后直接完成较大距离的垂直抬升。 */
     const double lift_height =
         node->declare_parameter<double>(
             "lift_height",
-            0.03);
+            0.20);
+
+    const double lift_velocity_scaling_factor =
+        node->declare_parameter<double>(
+            "lift_velocity_scaling_factor",
+            0.10);
+
+    const double lift_acceleration_scaling_factor =
+        node->declare_parameter<double>(
+            "lift_acceleration_scaling_factor",
+            0.01);
+
+    const bool place_after_pick =
+        node->declare_parameter<bool>(
+            "place_after_pick",
+            false);
+
+    const bool return_to_zero_after_pick =
+        node->declare_parameter<bool>(
+            "return_to_zero_after_pick",
+            false);
+
+    const double place_x =
+        node->declare_parameter<double>(
+            "place_x",
+            0.20);
+
+    const double place_y =
+        node->declare_parameter<double>(
+            "place_y",
+            0.50);
+
+    const double place_ground_z =
+        node->declare_parameter<double>(
+            "place_ground_z",
+            -0.14);
+
+    const double transport_min_bag_ground_z =
+        node->declare_parameter<double>(
+            "transport_min_bag_ground_z",
+            0.10);
+
+    const int place_descent_steps =
+        node->declare_parameter<int>(
+            "place_descent_steps",
+            4);
+
+    const double place_release_clearance =
+        node->declare_parameter<double>(
+            "place_release_clearance",
+            0.02);
+
+    const double pre_release_settle_seconds =
+        node->declare_parameter<double>(
+            "pre_release_settle_seconds",
+            1.0);
+
+    const bool use_preset_place_joints =
+        node->declare_parameter<bool>(
+            "use_preset_place_joints",
+            true);
+
+    const double max_carry_wrist_rotation =
+        node->declare_parameter<double>(
+            "max_carry_wrist_rotation",
+            0.35);
+
+    const double carry_velocity_scaling_factor =
+        node->declare_parameter<double>(
+            "carry_velocity_scaling_factor",
+            0.04);
+
+    const double carry_acceleration_scaling_factor =
+        node->declare_parameter<double>(
+            "carry_acceleration_scaling_factor",
+            0.004);
+
+    const double post_lift_joint5_raise_angle =
+        node->declare_parameter<double>(
+            "post_lift_joint5_raise_angle",
+            0.0);
+
+    const std::vector<double> preset_place_high_joints =
+        node->declare_parameter<std::vector<double>>(
+            "preset_place_high_joints",
+            {
+                1.190294,
+                1.883355,
+               -1.279222,
+               -0.000014,
+               -0.437725,
+                1.570815
+            });
+
+    const std::vector<double> preset_place_release_joints =
+        node->declare_parameter<std::vector<double>>(
+            "preset_place_release_joints",
+            {
+                1.190296,
+                2.424946,
+               -1.150109,
+               -0.000004,
+               -1.108429,
+                1.570804
+            });
+
+    const double place_retreat_height =
+        node->declare_parameter<double>(
+            "place_retreat_height",
+            0.12);
+
+    const int place_retreat_steps =
+        node->declare_parameter<int>(
+            "place_retreat_steps",
+            3);
 
     const double gripper_open =
         node->declare_parameter<double>(
@@ -618,7 +1221,7 @@ int main(int argc, char** argv)
     const double gripper_force =
         node->declare_parameter<double>(
             "gripper_force",
-            4.0);
+            8.0);
 
     const double contact_wait_seconds =
         node->declare_parameter<double>(
@@ -630,6 +1233,11 @@ int main(int argc, char** argv)
             "hold_after_lift_seconds",
             3.0);
 
+    const bool use_gazebo_grasp_lock =
+        node->declare_parameter<bool>(
+            "use_gazebo_grasp_lock",
+            true);
+
     /*
      * 先设为false，避免错误的MoveIt附着碰撞体阻止抬升。
      * Gazebo物理夹持成功后再改为true测试。
@@ -639,15 +1247,64 @@ int main(int argc, char** argv)
             "attach_moveit_object",
             false);
 
+    const auto valid_joint_target =
+        [](const std::vector<double>& values)
+        {
+            return values.size() == 6 &&
+                std::all_of(
+                    values.begin(),
+                    values.end(),
+                    [](double value)
+                    {
+                        return std::isfinite(value);
+                    });
+        };
+
     if (bag_length <= 0.0 || bag_depth <= 0.0 || bag_height <= 0.0 ||
         handle_outer_width <= 0.0 || handle_diameter <= 0.0 ||
         handle_mount_overlap < 0.0 ||
-        handle_mount_overlap >= handle_diameter / 2.0)
+        handle_mount_overlap >= handle_diameter / 2.0 ||
+        workspace_min_x >= workspace_max_x ||
+        workspace_min_y >= workspace_max_y ||
+        workspace_min_z >= workspace_max_z ||
+        go2_body.size_x <= 0.0 ||
+        go2_body.size_y <= 0.0 ||
+        go2_body.size_z <= 0.0 ||
+        mount.radius <= 0.0 || mount.height <= 0.0 ||
+        platform.size_x <= 0.0 ||
+        platform.size_y <= 0.0 ||
+        platform.size_z <= 0.0 ||
+        drop_platform.size_x <= 0.0 ||
+        drop_platform.size_y <= 0.0 ||
+        drop_platform.size_z <= 0.0 ||
+        lift_height <= 0.0 ||
+        lift_velocity_scaling_factor <= 0.0 ||
+        lift_velocity_scaling_factor > 1.0 ||
+        lift_acceleration_scaling_factor <= 0.0 ||
+        lift_acceleration_scaling_factor > 1.0 ||
+        place_retreat_height <= 0.0 ||
+        place_descent_steps <= 0 ||
+        place_release_clearance < 0.0 ||
+        pre_release_settle_seconds < 0.0 ||
+        place_retreat_steps <= 0 ||
+        (place_after_pick && std::hypot(place_x, place_y) < 1.0e-6) ||
+        (place_after_pick &&
+         (max_carry_wrist_rotation <= 0.0 ||
+          carry_velocity_scaling_factor <= 0.0 ||
+          carry_velocity_scaling_factor > 1.0 ||
+          carry_acceleration_scaling_factor <= 0.0 ||
+          carry_acceleration_scaling_factor > 1.0 ||
+          post_lift_joint5_raise_angle < 0.0 ||
+          post_lift_joint5_raise_angle > 0.60)) ||
+        (use_preset_place_joints &&
+         (
+          !valid_joint_target(preset_place_high_joints) ||
+          !valid_joint_target(preset_place_release_joints))))
     {
         RCLCPP_ERROR(
             node->get_logger(),
-            "Bag and handle dimensions must be positive, and "
-            "handle_mount_overlap must be smaller than the handle radius.");
+            "Bag, workspace, and mounted-scene geometry parameters "
+            "must define positive dimensions and ordered bounds.");
         rclcpp::shutdown();
         return 1;
     }
@@ -657,6 +1314,10 @@ int main(int argc, char** argv)
      * 避免运行中动态修改 node 的可执行实体。
      */
     GripperForceManager force_manager(node);
+    const auto gazebo_grasp_lock_client =
+        node->create_client<std_srvs::srv::SetBool>(
+            "/takeaway_bag/set_attached");
+    bool gazebo_grasp_locked = false;
 
     rclcpp::executors::SingleThreadedExecutor
         executor;
@@ -672,6 +1333,20 @@ int main(int argc, char** argv)
     auto finish =
         [&](int return_code)
         {
+            if (gazebo_grasp_locked)
+            {
+                if (!setGazeboGraspLock(
+                        node,
+                        gazebo_grasp_lock_client,
+                        false))
+                {
+                    RCLCPP_ERROR(
+                        node->get_logger(),
+                        "Failed to remove Gazebo grasp lock during cleanup.");
+                }
+                gazebo_grasp_locked = false;
+            }
+
             force_manager.stopEffort();
 
             executor.cancel();
@@ -693,12 +1368,49 @@ int main(int argc, char** argv)
 
     arm.detachObject("takeaway_bag");
     scene.removeCollisionObjects(
-        {"takeaway_bag"});
+        {
+            "takeaway_bag",
+            go2_body.id,
+            mount.id,
+            platform.id,
+            drop_platform.id
+        });
+
+    if (add_mounted_scene_collision)
+    {
+        if (!applyMountedSceneCollisionGeometry(
+                scene,
+                go2_body,
+                mount,
+                platform,
+                drop_platform,
+                place_after_pick))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Failed to add mounted-scene collision "
+                "geometry to the MoveIt planning scene.");
+            return finish(1);
+        }
+
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Mounted-scene collision geometry added in base_link: "
+            "Go2 body, adapter, pickup platform%s.",
+            place_after_pick ? ", and side drop platform" : "");
+    }
 
     std::this_thread::sleep_for(500ms);
 
     arm.setPoseReferenceFrame("base_link");
     arm.setEndEffectorLink("tcp_link");
+    arm.setWorkspace(
+        workspace_min_x,
+        workspace_min_y,
+        workspace_min_z,
+        workspace_max_x,
+        workspace_max_y,
+        workspace_max_z);
     arm.setPlanningTime(10.0);
     arm.setNumPlanningAttempts(20);
     arm.setMaxVelocityScalingFactor(0.5);
@@ -707,6 +1419,26 @@ int main(int argc, char** argv)
     arm.setGoalOrientationTolerance(0.10);
 
     gripper.setPlanningTime(5.0);
+
+    if (return_to_zero_before_pick)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "0. Returning arm to named target '%s' before pick",
+            zero_named_target.c_str());
+
+        if (!planAndExecuteNamedTarget(
+                arm,
+                zero_named_target))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Pre-pick homing failed; aborting this trial.");
+            return finish(1);
+        }
+
+        std::this_thread::sleep_for(300ms);
+    }
 
     RCLCPP_INFO(
         node->get_logger(),
@@ -751,8 +1483,15 @@ int main(int argc, char** argv)
     horizontal_orientation.setRPY(0.0, grasp_pitch, 0.0);
     tf2::Quaternion wrist_rotation;
     wrist_rotation.setRPY(0.0, 0.0, wrist_roll);
+    tf2::Quaternion randomized_bag_rotation;
+    randomized_bag_rotation.setRPY(
+        0.0,
+        0.0,
+        bag_yaw - reference_bag_yaw);
     tf2::Quaternion grasp_quaternion =
-        horizontal_orientation * wrist_rotation;
+        randomized_bag_rotation *
+        horizontal_orientation *
+        wrist_rotation;
     grasp_quaternion.normalize();
     const auto grasp_orientation =
         tf2::toMsg(grasp_quaternion);
@@ -772,11 +1511,12 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "Using horizontal handle-grasp pitch %.3f rad and "
-        "joint6/TCP roll %.3f rad "
+        "Using horizontal handle-grasp pitch %.3f rad, "
+        "joint6/TCP roll %.3f rad, and bag yaw delta %.3f rad "
         "(orientation=%.4f, %.4f, %.4f, %.4f)",
         grasp_pitch,
         wrist_roll,
+        bag_yaw - reference_bag_yaw,
         grasp_orientation.x,
         grasp_orientation.y,
         grasp_orientation.z,
@@ -855,8 +1595,76 @@ int main(int argc, char** argv)
     geometry_msgs::msg::Pose lift_pose =
         grasp_pose;
 
-    lift_pose.position.z +=
-        lift_height;
+    const double direct_lift_distance =
+        place_after_pick
+        ? std::max(
+            lift_height,
+            transport_min_bag_ground_z - bag_ground_z)
+        : lift_height;
+    lift_pose.position.z += direct_lift_distance;
+
+    const double grasp_tcp_offset_x =
+        grasp_pose.position.x - bag_x;
+    const double grasp_tcp_offset_y =
+        grasp_pose.position.y - bag_y;
+    const double grasp_tcp_offset_z =
+        grasp_pose.position.z - bag_ground_z;
+
+    const tf2::Vector3 grasp_tcp_offset(
+        grasp_tcp_offset_x,
+        grasp_tcp_offset_y,
+        grasp_tcp_offset_z);
+    const tf2::Vector3 place_tcp_offset =
+        grasp_tcp_offset;
+
+    geometry_msgs::msg::Pose place_pose;
+    place_pose.position.x =
+        place_x + place_tcp_offset.x();
+    place_pose.position.y =
+        place_y + place_tcp_offset.y();
+    place_pose.position.z =
+        place_ground_z + place_release_clearance +
+        place_tcp_offset.z();
+    place_pose.orientation =
+        grasp_orientation;
+
+    geometry_msgs::msg::Pose side_transfer_pose =
+        place_pose;
+    side_transfer_pose.position.z =
+        lift_pose.position.z;
+
+    geometry_msgs::msg::Pose retreat_pose =
+        place_pose;
+    retreat_pose.position.z +=
+        place_retreat_height;
+
+    const std::vector<std::string> arm_joint_names{
+        "joint1",
+        "joint2",
+        "joint3",
+        "joint4",
+        "joint5",
+        "joint6"
+    };
+    std::map<std::string, double> preset_high_target;
+    std::map<std::string, double> carry_high_target;
+    std::map<std::string, double> preset_release_target;
+    if (use_preset_place_joints)
+    {
+        for (std::size_t index = 0;
+             index < arm_joint_names.size();
+             ++index)
+        {
+            preset_high_target[arm_joint_names[index]] =
+                preset_place_high_joints[index];
+            preset_release_target[arm_joint_names[index]] =
+                preset_place_release_joints[index];
+        }
+
+        carry_high_target = preset_high_target;
+        carry_high_target["joint5"] -=
+            post_lift_joint5_raise_angle;
+    }
 
     RCLCPP_INFO(
         node->get_logger(),
@@ -916,13 +1724,33 @@ int main(int argc, char** argv)
         std::chrono::duration<double>(
             contact_wait_seconds));
 
+    if (place_after_pick && use_gazebo_grasp_lock)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "6.5. Locking the closed physical grasp before lift");
+        if (!setGazeboGraspLock(
+                node,
+                gazebo_grasp_lock_client,
+                true))
+        {
+            force_manager.stopEffort();
+            force_manager.switchToPositionControl();
+            return finish(1);
+        }
+        gazebo_grasp_locked = true;
+        std::this_thread::sleep_for(200ms);
+    }
+
+    bool moveit_object_attached = false;
+
     if (attach_moveit_object)
     {
         RCLCPP_INFO(
             node->get_logger(),
             "7. Attaching virtual takeaway bag in MoveIt");
 
-        if (!attachTakeawayBagToMoveIt(
+        moveit_object_attached = attachTakeawayBagToMoveIt(
                 scene,
                 bag_x,
                 bag_y,
@@ -933,7 +1761,9 @@ int main(int argc, char** argv)
                 bag_height,
                 handle_outer_width,
                 handle_diameter,
-                handle_mount_overlap))
+                handle_mount_overlap);
+
+        if (!moveit_object_attached)
         {
             RCLCPP_WARN(
                 node->get_logger(),
@@ -952,12 +1782,20 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "8. Lifting vertically %.3f m",
-        lift_height);
+        "8. Directly lifting vertically %.3f m "
+        "to bag-bottom Z=%.3f at velocity scale=%.3f, "
+        "acceleration scale=%.3f",
+        direct_lift_distance,
+        bag_ground_z + direct_lift_distance,
+        lift_velocity_scaling_factor,
+        lift_acceleration_scaling_factor);
 
     if (!moveCartesian(
             arm,
-            lift_pose))
+            lift_pose,
+            0.95,
+            lift_velocity_scaling_factor,
+            lift_acceleration_scaling_factor))
     {
         RCLCPP_ERROR(
             node->get_logger(),
@@ -978,9 +1816,209 @@ int main(int argc, char** argv)
         std::chrono::duration<double>(
             hold_after_lift_seconds));
 
+    if (place_after_pick)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Reducing carry motion scaling: velocity=%.2f, "
+            "acceleration=%.3f",
+            carry_velocity_scaling_factor,
+            carry_acceleration_scaling_factor);
+        arm.setMaxVelocityScalingFactor(
+            carry_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            carry_acceleration_scaling_factor);
+
+        if (post_lift_joint5_raise_angle > 0.0)
+        {
+            const std::vector<double> current_joint_values =
+                arm.getCurrentJointValues();
+
+            if (current_joint_values.size() != arm_joint_names.size())
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Cannot read all six arm joints before the joint5 "
+                    "post-lift raise.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+
+            std::map<std::string, double> post_lift_raise_target;
+            for (std::size_t index = 0;
+                 index < arm_joint_names.size();
+                 ++index)
+            {
+                post_lift_raise_target[arm_joint_names[index]] =
+                    current_joint_values[index];
+            }
+
+            const double joint5_start =
+                post_lift_raise_target.at("joint5");
+            const double joint5_target =
+                joint5_start - post_lift_joint5_raise_angle;
+            post_lift_raise_target["joint5"] = joint5_target;
+
+            RCLCPP_INFO(
+                node->get_logger(),
+                "9. Raising joint5 after lift before rotation: "
+                "start=%.3f, target=%.3f, raise angle=%.3f rad",
+                joint5_start,
+                joint5_target,
+                post_lift_joint5_raise_angle);
+
+            if (!planAndExecuteJointTarget(
+                    arm,
+                    post_lift_raise_target,
+                    max_carry_wrist_rotation))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Failed to raise joint5 after lifting the bag.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+        }
+
+        if (use_preset_place_joints)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "10. Holding %.2f N per finger while moving to "
+                "the joint5-shaped side-platform centre high target "
+                "(joint5=%.3f)",
+                gripper_force,
+                carry_high_target.at("joint5"));
+
+            if (!planAndExecuteJointTarget(
+                    arm,
+                    carry_high_target,
+                    max_carry_wrist_rotation))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Failed to reach the preset high place joints.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+        }
+        else
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "10. Carrying bag directly to the Go2-side platform "
+                "clearance pose while preserving the grasp TCP "
+                "orientation (destination=(%.3f, %.3f, "
+                "ground_z=%.3f))",
+                place_x,
+                place_y,
+                place_ground_z);
+
+            if (!moveCartesian(
+                    arm,
+                    side_transfer_pose,
+                    0.95,
+                    carry_velocity_scaling_factor,
+                    carry_acceleration_scaling_factor))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Failed to compute the constant-orientation Cartesian "
+                    "side transfer.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+        }
+
+        if (moveit_object_attached)
+        {
+            arm.detachObject("takeaway_bag");
+            scene.removeCollisionObjects(
+                {"takeaway_bag"});
+            moveit_object_attached = false;
+            std::this_thread::sleep_for(300ms);
+        }
+
+        if (use_preset_place_joints)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "11. Keeping gripper effort active while moving "
+                "joint1..joint6 to the preset release target");
+
+            if (!planAndExecuteJointTarget(
+                    arm,
+                    preset_release_target,
+                    max_carry_wrist_rotation))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Failed to reach the preset release joints.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+        }
+        else
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "11. Lowering bag in %d segments to %.3f m above "
+                "the side platform",
+                place_descent_steps,
+                place_release_clearance);
+
+            if (!moveCartesianInSegments(
+                    arm,
+                    side_transfer_pose,
+                    place_pose,
+                    place_descent_steps,
+                    "Place descent"))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Failed to lower the bag to the side platform.");
+                force_manager.stopEffort();
+                force_manager.switchToPositionControl();
+                return finish(1);
+            }
+        }
+
+        arm.setMaxVelocityScalingFactor(0.5);
+        arm.setMaxAccelerationScalingFactor(0.03);
+
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Holding the release pose for %.2f seconds before detaching",
+            pre_release_settle_seconds);
+        std::this_thread::sleep_for(
+            std::chrono::duration<double>(
+                pre_release_settle_seconds));
+    }
+
+    if (gazebo_grasp_locked)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "11.5. Removing the transport grasp lock before release");
+        if (!setGazeboGraspLock(
+                node,
+                gazebo_grasp_lock_client,
+                false))
+        {
+            return finish(1);
+        }
+        gazebo_grasp_locked = false;
+        std::this_thread::sleep_for(200ms);
+    }
+
     RCLCPP_INFO(
         node->get_logger(),
-        "9. Releasing effort and restoring "
+        "12. Releasing effort and restoring "
         "position controllers");
 
     force_manager.stopEffort();
@@ -1007,16 +2045,80 @@ int main(int argc, char** argv)
         return finish(1);
     }
 
-    if (attach_moveit_object)
+    if (moveit_object_attached)
     {
         arm.detachObject("takeaway_bag");
         scene.removeCollisionObjects(
             {"takeaway_bag"});
     }
 
+    std::this_thread::sleep_for(500ms);
+
+    if (place_after_pick)
+    {
+        if (use_preset_place_joints)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "13. Returning to the preset high joint target "
+                "after release");
+
+            if (!planAndExecuteJointTarget(
+                    arm,
+                    preset_high_target))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Preset post-place retreat failed; "
+                    "not attempting homing.");
+                return finish(1);
+            }
+        }
+        else
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "13. Retreating vertically %.3f m in %d segments "
+                "after release",
+                place_retreat_height,
+                place_retreat_steps);
+
+            if (!moveCartesianInSegments(
+                    arm,
+                    place_pose,
+                    retreat_pose,
+                    place_retreat_steps,
+                    "Post-place retreat"))
+            {
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Post-place retreat failed; not attempting homing.");
+                return finish(1);
+            }
+        }
+    }
+
+    if (return_to_zero_after_pick)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "14. Returning arm to final named target '%s'",
+            zero_named_target.c_str());
+
+        if (!planAndExecuteNamedTarget(
+                arm,
+                zero_named_target))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Final homing failed; do not regenerate the pickup platform.");
+            return finish(1);
+        }
+    }
+
     RCLCPP_INFO(
         node->get_logger(),
-        "Pick force-control test completed.");
+        "Pick-place-home cycle completed; next trial is safe to start.");
 
     return finish(0);
 }

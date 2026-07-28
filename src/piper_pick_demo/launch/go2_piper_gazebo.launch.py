@@ -11,13 +11,17 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 
-# The Piper mounting plate and pickup platform both end at this world Z.
+# The URDF-integrated Piper adapter and pickup platform end at this world Z.
 MOUNT_SURFACE_WORLD_Z = "0.44"
 
 # The official URDF's base link sits near the body centre. The static URDF
 # bakes in a 0.8/-1.6 rad thigh/calf standing pose; this base height puts the
-# feet at ground level and the body below the mounting plate.
+# feet at ground level and the body below the mounting adapter.
 GO2_BASE_WORLD_Z = "0.32"
+
+# Fixed receiving platform on Go2's left side. Its SDF top is at world Z 0.30.
+DROP_PLATFORM_X = "0.20"
+DROP_PLATFORM_Y = "0.50"
 
 
 def generate_launch_description():
@@ -63,20 +67,6 @@ def generate_launch_description():
         output="screen",
     )
 
-    spawn_mount_plate = Node(
-        package="gazebo_ros",
-        executable="spawn_entity.py",
-        arguments=[
-            "-entity", "piper_mount_plate",
-            "-file", os.path.join(
-                demo_share,
-                "models",
-                "piper_mount_plate.sdf",
-            ),
-        ],
-        output="screen",
-    )
-
     spawn_pickup_platform = Node(
         package="gazebo_ros",
         executable="spawn_entity.py",
@@ -87,8 +77,24 @@ def generate_launch_description():
                 "models",
                 "pickup_platform.sdf",
             ),
-            "-x", "0.45",
+            "-x", "0.60",
             "-y", "0.0",
+        ],
+        output="screen",
+    )
+
+    spawn_drop_platform = Node(
+        package="gazebo_ros",
+        executable="spawn_entity.py",
+        arguments=[
+            "-entity", "takeaway_drop_platform",
+            "-file", os.path.join(
+                demo_share,
+                "models",
+                "drop_platform.sdf",
+            ),
+            "-x", DROP_PLATFORM_X,
+            "-y", DROP_PLATFORM_Y,
         ],
         output="screen",
     )
@@ -114,8 +120,8 @@ def generate_launch_description():
             period=1.0,
             actions=[
                 spawn_go2,
-                spawn_mount_plate,
                 spawn_pickup_platform,
+                spawn_drop_platform,
             ],
         ),
     ])

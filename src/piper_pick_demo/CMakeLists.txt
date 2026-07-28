@@ -10,10 +10,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(gazebo REQUIRED)
+find_package(gazebo_ros REQUIRED)
 
 find_package(controller_manager_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_msgs REQUIRED)
@@ -27,12 +30,35 @@ add_executable(
   src/pick_by_xyz.cpp
 )
 
+add_library(
+  stable_grasp_plugin SHARED
+  src/stable_grasp_plugin.cpp
+)
+
+target_include_directories(
+  stable_grasp_plugin PRIVATE
+  ${GAZEBO_INCLUDE_DIRS}
+)
+
+target_link_libraries(
+  stable_grasp_plugin
+  ${GAZEBO_LIBRARIES}
+)
+
+ament_target_dependencies(
+  stable_grasp_plugin
+  rclcpp
+  gazebo_ros
+  std_srvs
+)
+
 ament_target_dependencies(
   pick_by_xyz
   rclcpp
   controller_manager_msgs
   std_msgs
   geometry_msgs
+  std_srvs
   moveit_ros_planning_interface
   moveit_msgs
   shape_msgs
@@ -43,6 +69,13 @@ ament_target_dependencies(
 install(
   TARGETS pick_by_xyz
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
+  TARGETS stable_grasp_plugin
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
 )
 
 install(
@@ -63,5 +96,9 @@ if(BUILD_TESTING)
     test/test_go2_scene_assets.py
   )
 endif()
+
+ament_environment_hooks(
+  "${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/gazebo_plugin_path.dsv.in"
+)
 
 ament_package()
