@@ -459,6 +459,11 @@ class Go2SceneAssetTests(unittest.TestCase):
             pick_wrapper,
         )
         self.assertIn(
+            'DeclareLaunchArgument('
+            '"place_retreat_distance", default_value="0.03")',
+            pick_wrapper,
+        )
+        self.assertIn(
             'DeclareLaunchArgument("place_descent_steps", default_value="4")',
             pick_wrapper,
         )
@@ -709,7 +714,7 @@ class Go2SceneAssetTests(unittest.TestCase):
             "joint5-shaped side-platform centre high target",
             "preset release target",
             "Releasing effort and restoring",
-            "Returning to the preset high joint target",
+            "Retracting gripper from front to back",
             "Returning arm to final named target",
         ]
         workflow_offsets = [
@@ -728,6 +733,14 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertIn("grasp_orientation;", picker_source)
         self.assertIn("Carry wrist check:", picker_source)
         self.assertIn("max_carry_wrist_rotation", picker_source)
+        self.assertIn(
+            "tf2::Vector3(0.0, 0.0, -1.0)",
+            picker_source,
+        )
+        self.assertIn(
+            "place_retreat_direction.setZ(0.0)",
+            picker_source,
+        )
         self.assertIn("Reducing carry motion scaling:", picker_source)
         self.assertIn("carry_velocity_scaling_factor", picker_source)
         self.assertIn("carry_acceleration_scaling_factor", picker_source)
@@ -834,6 +847,7 @@ class Go2SceneAssetTests(unittest.TestCase):
                 1.570804,
             ],
         )
+        self.assertEqual(pick_config["place_retreat_distance"], 0.03)
         self.assertEqual(pick_config["place_retreat_steps"], 3)
         self.assertAlmostEqual(
             pick_config["place_ground_z"],

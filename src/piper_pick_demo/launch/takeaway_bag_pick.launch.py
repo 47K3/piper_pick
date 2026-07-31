@@ -242,9 +242,9 @@ def _launch_setup(
         context,
         "place_release_clearance",
     )
-    place_retreat_height = _finite_float(
+    place_retreat_distance = _finite_float(
         context,
-        "place_retreat_height",
+        "place_retreat_distance",
     )
     place_retreat_steps = _integer(context, "place_retreat_steps")
     if place_descent_steps <= 0 or place_retreat_steps <= 0:
@@ -253,6 +253,8 @@ def _launch_setup(
         )
     if place_release_clearance < 0.0:
         raise ValueError("place_release_clearance must not be negative")
+    if place_retreat_distance <= 0.0:
+        raise ValueError("place_retreat_distance must be positive")
     random_seed = _integer(context, "random_seed")
 
     (
@@ -377,7 +379,7 @@ def _launch_setup(
                 "transport_min_bag_ground_z": transport_min_bag_ground_z,
                 "place_descent_steps": place_descent_steps,
                 "place_release_clearance": place_release_clearance,
-                "place_retreat_height": place_retreat_height,
+                "place_retreat_distance": place_retreat_distance,
                 "place_retreat_steps": place_retreat_steps,
                 "drop_platform_x": place_x,
                 "drop_platform_y": place_y,
@@ -558,9 +560,12 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument(
-            "place_retreat_height",
-            default_value="0.12",
-            description="Vertical TCP retreat after releasing the bag.",
+            "place_retreat_distance",
+            default_value="0.03",
+            description=(
+                "Horizontal front-to-back TCP retreat after releasing "
+                "the bag."
+            ),
         ),
         DeclareLaunchArgument(
             "place_retreat_steps",

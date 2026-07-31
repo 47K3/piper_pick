@@ -86,6 +86,7 @@ def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
     assert 0.0 < config["carry_velocity_scaling_factor"] <= 0.02
     assert config["lift_target_bag_ground_z"] == 0.05
     assert 0.5 <= config["gripper_force"] <= 3.0
+    assert config["place_retreat_distance"] == 0.03
     assert config["zero_named_target"] == "safe_park"
 
 

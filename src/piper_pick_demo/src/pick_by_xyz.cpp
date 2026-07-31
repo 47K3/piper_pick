@@ -1294,10 +1294,10 @@ int main(int argc, char** argv)
                 1.570804
             });
 
-    const double place_retreat_height =
+    const double place_retreat_distance =
         node->declare_parameter<double>(
-            "place_retreat_height",
-            0.12);
+            "place_retreat_distance",
+            0.03);
 
     const int place_retreat_steps =
         node->declare_parameter<int>(
@@ -1398,7 +1398,7 @@ int main(int argc, char** argv)
         arm_velocity_scaling_factor > 1.0 ||
         arm_acceleration_scaling_factor <= 0.0 ||
         arm_acceleration_scaling_factor > 1.0 ||
-        place_retreat_height <= 0.0 ||
+        place_retreat_distance <= 0.0 ||
         place_descent_steps <= 0 ||
         place_release_clearance < 0.0 ||
         pre_release_settle_seconds < 0.0 ||
@@ -1764,11 +1764,6 @@ int main(int argc, char** argv)
         place_pose;
     side_transfer_pose.position.z =
         lift_pose.position.z;
-
-    geometry_msgs::msg::Pose retreat_pose =
-        place_pose;
-    retreat_pose.position.z +=
-        place_retreat_height;
 
     const std::vector<std::string> arm_joint_names{
         "joint1",
@@ -2237,47 +2232,72 @@ int main(int argc, char** argv)
 
     if (place_after_pick)
     {
-        if (use_preset_place_joints)
-        {
-            RCLCPP_INFO(
-                node->get_logger(),
-                "13. Returning to the preset high joint target "
-                "after release");
+        geometry_msgs::msg::Pose place_retreat_start_pose =
+            arm.getCurrentPose().pose;
+        tf2::Quaternion place_retreat_orientation;
+        tf2::fromMsg(
+            place_retreat_start_pose.orientation,
+            place_retreat_orientation);
 
-            if (!planAndExecuteJointTarget(
-                    arm,
-                    preset_high_target))
-            {
-                RCLCPP_ERROR(
-                    node->get_logger(),
-                    "Preset post-place retreat failed; "
-                    "not attempting homing.");
-                return finish(1);
-            }
+        if (place_retreat_orientation.length2() < 1.0e-12)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Cannot compute the post-place retreat from an invalid "
+                "TCP orientation.");
+            return finish(1);
         }
-        else
-        {
-            RCLCPP_INFO(
-                node->get_logger(),
-                "13. Retreating vertically %.3f m in %d segments "
-                "after release",
-                place_retreat_height,
-                place_retreat_steps);
+        place_retreat_orientation.normalize();
 
-            if (!moveCartesianInSegments(
-                    arm,
-                    place_pose,
-                    retreat_pose,
-                    place_retreat_steps,
-                    "Post-place retreat",
-                    arm_velocity_scaling_factor,
-                    arm_acceleration_scaling_factor))
-            {
-                RCLCPP_ERROR(
-                    node->get_logger(),
-                    "Post-place retreat failed; not attempting homing.");
-                return finish(1);
-            }
+        tf2::Vector3 place_retreat_direction =
+            tf2::quatRotate(
+                place_retreat_orientation,
+                tf2::Vector3(0.0, 0.0, -1.0));
+        place_retreat_direction.setZ(0.0);
+
+        if (place_retreat_direction.length2() < 1.0e-8)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "The TCP front-to-back axis has no horizontal component; "
+                "post-place retreat is unsafe.");
+            return finish(1);
+        }
+        place_retreat_direction.normalize();
+
+        geometry_msgs::msg::Pose place_retreat_pose =
+            place_retreat_start_pose;
+        place_retreat_pose.position.x +=
+            place_retreat_direction.x() *
+            place_retreat_distance;
+        place_retreat_pose.position.y +=
+            place_retreat_direction.y() *
+            place_retreat_distance;
+
+        RCLCPP_INFO(
+            node->get_logger(),
+            "13. Retracting gripper from front to back %.3f m in %d "
+            "horizontal segments after release "
+            "(world direction=(%.3f, %.3f, 0.000))",
+            place_retreat_distance,
+            place_retreat_steps,
+            place_retreat_direction.x(),
+            place_retreat_direction.y());
+
+        if (!moveCartesianInSegments(
+                arm,
+                place_retreat_start_pose,
+                place_retreat_pose,
+                place_retreat_steps,
+                "Post-place front-to-back retreat",
+                arm_velocity_scaling_factor,
+                arm_acceleration_scaling_factor))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Post-place front-to-back retreat failed; "
+                "not attempting homing.");
+            return finish(1);
         }
     }
 

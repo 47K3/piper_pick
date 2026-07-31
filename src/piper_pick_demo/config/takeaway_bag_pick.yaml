@@ -117,7 +117,9 @@ pick_takeaway_bag:
       [1.190294, 1.883355, -1.279222, -0.000014, -0.437725, 1.570815]
     preset_place_release_joints:
       [1.190296, 2.424946, -1.150109, -0.000004, -1.108429, 1.570804]
-    place_retreat_height: 0.12
+    # After opening at the destination, withdraw horizontally along the
+    # gripper's current local -Z axis before planning the final homing motion.
+    place_retreat_distance: 0.03
     place_retreat_steps: 3
 
     gripper_open: 0.035

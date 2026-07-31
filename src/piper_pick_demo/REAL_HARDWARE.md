@@ -225,13 +225,18 @@ The sequence is:
 
 ```text
 current state -> takeaway_bag_pregrasp -> horizontal approach
--> real gripper hold -> 20 cm lift -> three-second hold
+-> real gripper hold -> dynamic world-Z lift -> three-second hold
 -> preset high carry -> preset release -> settle -> release
--> preset retreat -> safe_park
+-> 3 cm horizontal front-to-back retreat -> safe_park
 ```
 
 The bag is attached to MoveIt's planning scene during transport for collision
 checking.  The attachment is geometric only; it does not hold the real bag.
+
+After release, the node reads the actual TCP pose, projects the TCP local
+negative-Z direction onto the world XY plane, and retracts 3 cm along that
+horizontal direction before commanding `safe_park`. Validate this short
+front-to-back retreat at low speed on the physical setup before normal use.
 
 Success is the terminal message:
 

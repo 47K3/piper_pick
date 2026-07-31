@@ -38,8 +38,8 @@ pick-and-place experiment:
 - Package hooks expose the local Gazebo plugin library, while the test suite
   validates models, launch arguments, seeded sampling, installed assets,
   collision settings, and the complete task configuration.
-- Carry/place scaling is `0.04` velocity and `0.004` acceleration. The direct
-  20 cm lift remains at `0.10` and `0.01` to limit grasp shock.
+- Carry/place scaling is `0.04` velocity and `0.004` acceleration. The dynamic
+  world-Z lift uses `0.10` and `0.01` to limit grasp shock.
 
 ## Scene and model assumptions
 
@@ -195,8 +195,9 @@ vertical move, then lets MoveIt plan directly to the reachable
 side-platform region using two collision-checked joint-space keyframes. The
 gripper keeps publishing its grasp force at 50 Hz while `joint1`--`joint6`
 first move to the joint5-shaped high keyframe and then to the release keyframe.
-It releases about 0.02 m above the platform centre, returns to the high keyframe,
-and finally returns the arm to `zero`. The
+It releases about 0.02 m above the platform centre, reads the actual release
+TCP pose, retracts 0.03 m horizontally along the gripper's local negative-Z
+axis (front to back), and only then returns the arm to `zero`. The
 pick node exits only after final homing succeeds, so the next trial cannot
 recreate the pickup platform around an arm left at the grasp pose. Disable the
 delivery step with `place_after_pick:=false` or final homing with
@@ -298,8 +299,8 @@ Gazebo 稳定抓取约束负责在腕部重定向期间保持袋体相对位姿�
 夹爪以 8 N/指闭合并保持 2 秒后，本地 `stable_grasp_plugin` 会在上提前建立固定关节；
 只有袋体距腕部小于 0.30 m 时才允许锁定，避免锁住已滑落的袋子。到达释放位后先解除
 固定，再撤去夹爪力并张爪。该约束覆盖 Gazebo 难以稳定求解的悬挂上提和运输阶段。
-松爪后恢复原速度，返回原始高位关节姿态，
-最后回到 `zero`。
+松爪后读取实际 TCP 姿态，将夹爪局部负 Z 轴投影到世界 XY 平面，沿此前后方向
+水平后退 0.03 m，确认与袋把分离后再回到 `zero`，不再从释放位直接规划归零。
 运输模式由配置文件的 `use_preset_place_joints` 控制，默认关闭预设关节侧转。
 默认在平台中心上方约 0.02 m 松爪，减小自由落体造成的滑移，
 分段下降与撤离会等待关节状态更新；若 MoveIt 因控制器末端容差造成起点不同步，

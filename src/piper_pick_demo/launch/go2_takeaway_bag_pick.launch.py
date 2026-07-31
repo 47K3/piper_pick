@@ -59,8 +59,8 @@ def generate_launch_description():
         "place_release_clearance": LaunchConfiguration(
             "place_release_clearance"
         ),
-        "place_retreat_height": LaunchConfiguration(
-            "place_retreat_height"
+        "place_retreat_distance": LaunchConfiguration(
+            "place_retreat_distance"
         ),
         "place_retreat_steps": LaunchConfiguration(
             "place_retreat_steps"
@@ -126,7 +126,7 @@ def generate_launch_description():
             "place_release_clearance",
             default_value="0.02",
         ),
-        DeclareLaunchArgument("place_retreat_height", default_value="0.12"),
+        DeclareLaunchArgument("place_retreat_distance", default_value="0.03"),
         DeclareLaunchArgument("place_retreat_steps", default_value="3"),
         DeclareLaunchArgument("random_seed", default_value="42"),
         DeclareLaunchArgument("random_bag_x_min", default_value="0.475"),
