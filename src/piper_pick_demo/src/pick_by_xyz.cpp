@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -467,7 +468,9 @@ static bool moveCartesianInSegments(
     const geometry_msgs::msg::Pose& start,
     const geometry_msgs::msg::Pose& target,
     int segment_count,
-    const std::string& motion_name)
+    const std::string& motion_name,
+    double velocity_scaling_factor = 1.0,
+    double acceleration_scaling_factor = 1.0)
 {
     for (int segment = 1; segment <= segment_count; ++segment)
     {
@@ -485,7 +488,12 @@ static bool moveCartesianInSegments(
             segment_count,
             waypoint.position.z);
 
-        if (!moveCartesian(group, waypoint))
+        if (!moveCartesian(
+                group,
+                waypoint,
+                0.95,
+                velocity_scaling_factor,
+                acceleration_scaling_factor))
         {
             RCLCPP_WARN(
                 rclcpp::get_logger("pick_takeaway_bag"),
@@ -496,7 +504,12 @@ static bool moveCartesianInSegments(
                 segment_count);
             std::this_thread::sleep_for(250ms);
 
-            if (!moveCartesian(group, waypoint))
+            if (!moveCartesian(
+                    group,
+                    waypoint,
+                    0.95,
+                    velocity_scaling_factor,
+                    acceleration_scaling_factor))
             {
                 return false;
             }
@@ -673,18 +686,33 @@ public:
         controller_manager_msgs::srv::SwitchController;
 
     explicit GripperForceManager(
-        const rclcpp::Node::SharedPtr& node)
-        : node_(node)
+        const rclcpp::Node::SharedPtr& node,
+        std::string backend,
+        double real_hold_position)
+        : node_(node),
+          backend_(std::move(backend)),
+          real_hold_position_(real_hold_position)
     {
-        switch_client_ =
-            node_->create_client<SwitchController>(
-                "/controller_manager/switch_controller");
+        if (backend_ == "gazebo_effort")
+        {
+            switch_client_ =
+                node_->create_client<SwitchController>(
+                    "/controller_manager/switch_controller");
 
-        effort_publisher_ =
-            node_->create_publisher<
-                std_msgs::msg::Float64MultiArray>(
-                "/gripper_effort_controller/commands",
-                10);
+            effort_publisher_ =
+                node_->create_publisher<
+                    std_msgs::msg::Float64MultiArray>(
+                    "/gripper_effort_controller/commands",
+                    10);
+        }
+        else
+        {
+            real_hold_publisher_ =
+                node_->create_publisher<
+                    std_msgs::msg::Float64MultiArray>(
+                    "/piper_real_trajectory_bridge/gripper_hold_command",
+                    10);
+        }
 
         effort_timer_ =
             node_->create_wall_timer(
@@ -703,6 +731,14 @@ public:
     {
         effort_enabled_.store(false);
 
+        if (backend_ == "piper_joint_command")
+        {
+            RCLCPP_INFO(
+                node_->get_logger(),
+                "Using PiPER joint-command gripper hold backend.");
+            return true;
+        }
+
         RCLCPP_INFO(
             node_->get_logger(),
             "Requesting controller switch: "
@@ -716,10 +752,16 @@ public:
             });
     }
 
-    bool switchToPositionControl()
+    bool switchToPositionControl(
+        bool release_real_hold = false)
     {
-        stopEffort();
+        stopEffort(release_real_hold);
         std::this_thread::sleep_for(100ms);
+
+        if (backend_ == "piper_joint_command")
+        {
+            return true;
+        }
 
         RCLCPP_INFO(
             node_->get_logger(),
@@ -739,8 +781,8 @@ public:
         const double limited_force =
             std::clamp(
                 std::abs(force),
-                0.0,
-                10.0);
+                backend_ == "piper_joint_command" ? 0.5 : 0.0,
+                backend_ == "piper_joint_command" ? 3.0 : 10.0);
 
         grasp_force_.store(limited_force);
         effort_enabled_.store(true);
@@ -748,14 +790,31 @@ public:
         publishEffort(limited_force);
     }
 
-    void stopEffort()
+    void stopEffort(
+        bool release_real_hold = false)
     {
         effort_enabled_.store(false);
 
         std_msgs::msg::Float64MultiArray command;
-        command.data = {0.0, 0.0};
-
-        effort_publisher_->publish(command);
+        if (backend_ == "piper_joint_command")
+        {
+            if (!release_real_hold)
+            {
+                RCLCPP_WARN(
+                    node_->get_logger(),
+                    "Preserving the latched PiPER gripper hold after an "
+                    "aborted motion. Lock the bridge only after the object "
+                    "is externally supported.");
+                return;
+            }
+            command.data = {0.0, 0.0, 0.0};
+            real_hold_publisher_->publish(command);
+        }
+        else
+        {
+            command.data = {0.0, 0.0};
+            effort_publisher_->publish(command);
+        }
     }
 
 private:
@@ -826,6 +885,17 @@ private:
     {
         std_msgs::msg::Float64MultiArray command;
 
+        if (backend_ == "piper_joint_command")
+        {
+            command.data = {
+                1.0,
+                real_hold_position_,
+                force
+            };
+            real_hold_publisher_->publish(command);
+            return;
+        }
+
         /*
          * joint7 向负方向闭合；
          * joint8 向正方向闭合。
@@ -840,6 +910,10 @@ private:
 
     rclcpp::Node::SharedPtr node_;
 
+    std::string backend_;
+
+    double real_hold_position_;
+
     rclcpp::Client<
         SwitchController>::SharedPtr
             switch_client_;
@@ -847,6 +921,10 @@ private:
     rclcpp::Publisher<
         std_msgs::msg::Float64MultiArray>::SharedPtr
             effort_publisher_;
+
+    rclcpp::Publisher<
+        std_msgs::msg::Float64MultiArray>::SharedPtr
+            real_hold_publisher_;
 
     rclcpp::TimerBase::SharedPtr
         effort_timer_;
@@ -1083,11 +1161,14 @@ int main(int argc, char** argv)
             "grasp_insertion_depth",
             0.04);
 
-    /* 抓稳后直接完成较大距离的垂直抬升。 */
-    const double lift_height =
+    /*
+     * 抓稳后把袋底提升到固定的 base_link Z。仿真 launch 会把用户配置的
+     * 世界坐标目标高度换算到此坐标系，从而避免平台越高、抬升终点也越高。
+     */
+    const double lift_target_bag_ground_z =
         node->declare_parameter<double>(
-            "lift_height",
-            0.20);
+            "lift_target_bag_ground_z",
+            0.12);
 
     const double lift_velocity_scaling_factor =
         node->declare_parameter<double>(
@@ -1099,6 +1180,16 @@ int main(int argc, char** argv)
             "lift_acceleration_scaling_factor",
             0.01);
 
+    const double arm_velocity_scaling_factor =
+        node->declare_parameter<double>(
+            "arm_velocity_scaling_factor",
+            0.5);
+
+    const double arm_acceleration_scaling_factor =
+        node->declare_parameter<double>(
+            "arm_acceleration_scaling_factor",
+            0.03);
+
     const bool place_after_pick =
         node->declare_parameter<bool>(
             "place_after_pick",
@@ -1107,6 +1198,16 @@ int main(int argc, char** argv)
     const bool return_to_zero_after_pick =
         node->declare_parameter<bool>(
             "return_to_zero_after_pick",
+            false);
+
+    const bool return_to_grasp_before_release =
+        node->declare_parameter<bool>(
+            "return_to_grasp_before_release",
+            false);
+
+    const bool retreat_after_pick_only =
+        node->declare_parameter<bool>(
+            "retreat_after_pick_only",
             false);
 
     const double place_x =
@@ -1152,7 +1253,7 @@ int main(int argc, char** argv)
     const double max_carry_wrist_rotation =
         node->declare_parameter<double>(
             "max_carry_wrist_rotation",
-            0.35);
+            0.80);
 
     const double carry_velocity_scaling_factor =
         node->declare_parameter<double>(
@@ -1238,6 +1339,16 @@ int main(int argc, char** argv)
             "use_gazebo_grasp_lock",
             true);
 
+    const std::string gripper_force_backend =
+        node->declare_parameter<std::string>(
+            "gripper_force_backend",
+            "gazebo_effort");
+
+    const double real_gripper_hold_position =
+        node->declare_parameter<double>(
+            "real_gripper_hold_position",
+            0.0);
+
     /*
      * 先设为false，避免错误的MoveIt附着碰撞体阻止抬升。
      * Gazebo物理夹持成功后再改为true测试。
@@ -1277,11 +1388,16 @@ int main(int argc, char** argv)
         drop_platform.size_x <= 0.0 ||
         drop_platform.size_y <= 0.0 ||
         drop_platform.size_z <= 0.0 ||
-        lift_height <= 0.0 ||
+        !std::isfinite(lift_target_bag_ground_z) ||
+        lift_target_bag_ground_z + 1.0e-6 < bag_ground_z ||
         lift_velocity_scaling_factor <= 0.0 ||
         lift_velocity_scaling_factor > 1.0 ||
         lift_acceleration_scaling_factor <= 0.0 ||
         lift_acceleration_scaling_factor > 1.0 ||
+        arm_velocity_scaling_factor <= 0.0 ||
+        arm_velocity_scaling_factor > 1.0 ||
+        arm_acceleration_scaling_factor <= 0.0 ||
+        arm_acceleration_scaling_factor > 1.0 ||
         place_retreat_height <= 0.0 ||
         place_descent_steps <= 0 ||
         place_release_clearance < 0.0 ||
@@ -1296,6 +1412,12 @@ int main(int argc, char** argv)
           carry_acceleration_scaling_factor > 1.0 ||
           post_lift_joint5_raise_angle < 0.0 ||
           post_lift_joint5_raise_angle > 0.60)) ||
+        (gripper_force_backend != "gazebo_effort" &&
+         gripper_force_backend != "piper_joint_command") ||
+        real_gripper_hold_position < 0.0 ||
+        real_gripper_hold_position > 0.04 ||
+        (gripper_force_backend == "piper_joint_command" &&
+         use_gazebo_grasp_lock) ||
         (use_preset_place_joints &&
          (
           !valid_joint_target(preset_place_high_joints) ||
@@ -1313,7 +1435,10 @@ int main(int argc, char** argv)
      * 在 executor 开始 spin 前创建 client、publisher 和 timer，
      * 避免运行中动态修改 node 的可执行实体。
      */
-    GripperForceManager force_manager(node);
+    GripperForceManager force_manager(
+        node,
+        gripper_force_backend,
+        real_gripper_hold_position);
     const auto gazebo_grasp_lock_client =
         node->create_client<std_srvs::srv::SetBool>(
             "/takeaway_bag/set_attached");
@@ -1347,7 +1472,7 @@ int main(int argc, char** argv)
                 gazebo_grasp_locked = false;
             }
 
-            force_manager.stopEffort();
+            force_manager.stopEffort(return_code == 0);
 
             executor.cancel();
 
@@ -1413,8 +1538,10 @@ int main(int argc, char** argv)
         workspace_max_z);
     arm.setPlanningTime(10.0);
     arm.setNumPlanningAttempts(20);
-    arm.setMaxVelocityScalingFactor(0.5);
-    arm.setMaxAccelerationScalingFactor(0.03);
+    arm.setMaxVelocityScalingFactor(
+        arm_velocity_scaling_factor);
+    arm.setMaxAccelerationScalingFactor(
+        arm_acceleration_scaling_factor);
     arm.setGoalPositionTolerance(0.01);
     arm.setGoalOrientationTolerance(0.10);
 
@@ -1595,12 +1722,17 @@ int main(int argc, char** argv)
     geometry_msgs::msg::Pose lift_pose =
         grasp_pose;
 
-    const double direct_lift_distance =
+    const double direct_lift_target_bag_ground_z =
         place_after_pick
         ? std::max(
-            lift_height,
-            transport_min_bag_ground_z - bag_ground_z)
-        : lift_height;
+            {lift_target_bag_ground_z,
+             transport_min_bag_ground_z,
+             bag_ground_z})
+        : std::max(
+            lift_target_bag_ground_z,
+            bag_ground_z);
+    const double direct_lift_distance =
+        direct_lift_target_bag_ground_z - bag_ground_z;
     lift_pose.position.z += direct_lift_distance;
 
     const double grasp_tcp_offset_x =
@@ -1782,20 +1914,21 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "8. Directly lifting vertically %.3f m "
-        "to bag-bottom Z=%.3f at velocity scale=%.3f, "
+        "8. Dynamically lifting vertically %.3f m "
+        "to fixed bag-bottom base_link Z=%.3f at velocity scale=%.3f, "
         "acceleration scale=%.3f",
         direct_lift_distance,
-        bag_ground_z + direct_lift_distance,
+        direct_lift_target_bag_ground_z,
         lift_velocity_scaling_factor,
         lift_acceleration_scaling_factor);
 
-    if (!moveCartesian(
-            arm,
-            lift_pose,
-            0.95,
-            lift_velocity_scaling_factor,
-            lift_acceleration_scaling_factor))
+    if (direct_lift_distance > 1.0e-6 &&
+        !moveCartesian(
+             arm,
+             lift_pose,
+             0.95,
+             lift_velocity_scaling_factor,
+             lift_acceleration_scaling_factor))
     {
         RCLCPP_ERROR(
             node->get_logger(),
@@ -1815,6 +1948,27 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(
         std::chrono::duration<double>(
             hold_after_lift_seconds));
+
+    if (!place_after_pick && return_to_grasp_before_release)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "9. Pick-only stage: lowering the bag back to the grasp "
+            "height before release");
+        if (!moveCartesian(
+                arm,
+                grasp_pose,
+                0.95,
+                lift_velocity_scaling_factor,
+                lift_acceleration_scaling_factor))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Failed to lower the bag before pick-only release. "
+                "Keeping the gripper hold active.");
+            return finish(1);
+        }
+    }
 
     if (place_after_pick)
     {
@@ -1934,15 +2088,6 @@ int main(int argc, char** argv)
             }
         }
 
-        if (moveit_object_attached)
-        {
-            arm.detachObject("takeaway_bag");
-            scene.removeCollisionObjects(
-                {"takeaway_bag"});
-            moveit_object_attached = false;
-            std::this_thread::sleep_for(300ms);
-        }
-
         if (use_preset_place_joints)
         {
             RCLCPP_INFO(
@@ -1977,7 +2122,9 @@ int main(int argc, char** argv)
                     side_transfer_pose,
                     place_pose,
                     place_descent_steps,
-                    "Place descent"))
+                    "Place descent",
+                    carry_velocity_scaling_factor,
+                    carry_acceleration_scaling_factor))
             {
                 RCLCPP_ERROR(
                     node->get_logger(),
@@ -1988,8 +2135,10 @@ int main(int argc, char** argv)
             }
         }
 
-        arm.setMaxVelocityScalingFactor(0.5);
-        arm.setMaxAccelerationScalingFactor(0.03);
+        arm.setMaxVelocityScalingFactor(
+            arm_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            arm_acceleration_scaling_factor);
 
         RCLCPP_INFO(
             node->get_logger(),
@@ -1998,6 +2147,19 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(
             std::chrono::duration<double>(
                 pre_release_settle_seconds));
+    }
+
+    if (place_after_pick && moveit_object_attached)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "11.4. Detaching the MoveIt bag only after the physical "
+            "release pose has been reached");
+        arm.detachObject("takeaway_bag");
+        scene.removeCollisionObjects(
+            {"takeaway_bag"});
+        moveit_object_attached = false;
+        std::this_thread::sleep_for(300ms);
     }
 
     if (gazebo_grasp_locked)
@@ -2021,9 +2183,9 @@ int main(int argc, char** argv)
         "12. Releasing effort and restoring "
         "position controllers");
 
-    force_manager.stopEffort();
+    force_manager.stopEffort(true);
 
-    if (!force_manager.switchToPositionControl())
+    if (!force_manager.switchToPositionControl(true))
     {
         RCLCPP_ERROR(
             node->get_logger(),
@@ -2053,6 +2215,25 @@ int main(int argc, char** argv)
     }
 
     std::this_thread::sleep_for(500ms);
+
+    if (!place_after_pick && retreat_after_pick_only)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "13. Pick-only stage: retreating horizontally after release");
+        if (!moveCartesian(
+                arm,
+                target_pregrasp_pose,
+                0.95,
+                arm_velocity_scaling_factor,
+                arm_acceleration_scaling_factor))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Pick-only retreat failed; arm remains near the bag.");
+            return finish(1);
+        }
+    }
 
     if (place_after_pick)
     {
@@ -2088,7 +2269,9 @@ int main(int argc, char** argv)
                     place_pose,
                     retreat_pose,
                     place_retreat_steps,
-                    "Post-place retreat"))
+                    "Post-place retreat",
+                    arm_velocity_scaling_factor,
+                    arm_acceleration_scaling_factor))
             {
                 RCLCPP_ERROR(
                     node->get_logger(),

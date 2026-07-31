@@ -1,0 +1,90 @@
+[INFO] [launch]: All log files can be found below /home/zyw/piper_pick_ws/experiment_results/randomized_10_trials_joint6_0p60_20260730_163716/ros_logs/trial_09_seed_1919610401/2026-07-30-16-50-44-639215-zyw-Lenovo-Legion-R7000P2021H-153784
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [launch.user]: Randomized takeaway-pick scene: seed=1919610401, base_link=(x=0.5646, y=-0.0071, ground_z=0.0007, yaw=1.5917), bag_world_z=0.4407, platform_top_world_z=0.4407
+[INFO] [ros2-1]: process started with pid [153786]
+[ros2-1] waiting for service to become available...
+[ros2-1] requester: making request: gazebo_msgs.srv.DeleteEntity_Request(name='takeaway_pickup_platform')
+[ros2-1] 
+[ros2-1] response:
+[ros2-1] gazebo_msgs.srv.DeleteEntity_Response(success=True, status_message='Successfully deleted entity [takeaway_pickup_platform]')
+[ros2-1] 
+[INFO] [ros2-1]: process has finished cleanly [pid 153786]
+[INFO] [spawn_entity.py-2]: process started with pid [153813]
+[spawn_entity.py-2] [INFO] [1785401447.138899344] [spawn_entity]: Spawn Entity started
+[spawn_entity.py-2] [INFO] [1785401447.139349612] [spawn_entity]: Loading entity XML from file /tmp/piper_pick_platform_cg242zzk.sdf
+[spawn_entity.py-2] [INFO] [1785401447.140057385] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[spawn_entity.py-2] [INFO] [1785401447.140402262] [spawn_entity]: Waiting for service /spawn_entity
+[spawn_entity.py-2] [INFO] [1785401447.144856263] [spawn_entity]: Calling service /spawn_entity
+[spawn_entity.py-2] [INFO] [1785401448.209341826] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_pickup_platform]
+[INFO] [spawn_entity.py-2]: process has finished cleanly [pid 153813]
+[INFO] [ros2-3]: process started with pid [153840]
+[ros2-3] waiting for service to become available...
+[ros2-3] requester: making request: gazebo_msgs.srv.DeleteEntity_Request(name='takeaway_bag')
+[ros2-3] 
+[ros2-3] response:
+[ros2-3] gazebo_msgs.srv.DeleteEntity_Response(success=True, status_message='Successfully deleted entity [takeaway_bag]')
+[ros2-3] 
+[INFO] [ros2-3]: process has finished cleanly [pid 153840]
+[INFO] [spawn_entity.py-4]: process started with pid [153868]
+[spawn_entity.py-4] [INFO] [1785401451.005219192] [spawn_entity]: Spawn Entity started
+[spawn_entity.py-4] [INFO] [1785401451.005604647] [spawn_entity]: Loading entity XML from file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/models/takeaway_bag_20x10x10.sdf
+[spawn_entity.py-4] [INFO] [1785401451.006290490] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[spawn_entity.py-4] [INFO] [1785401451.006570136] [spawn_entity]: Waiting for service /spawn_entity
+[spawn_entity.py-4] [INFO] [1785401451.009970927] [spawn_entity]: Calling service /spawn_entity
+[spawn_entity.py-4] [INFO] [1785401452.261920624] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_bag]
+[INFO] [spawn_entity.py-4]: process has finished cleanly [pid 153868]
+[INFO] [pick_by_xyz-5]: process started with pid [153900]
+[pick_by_xyz-5] [WARN] [1785401454.461694010] [rcl.logging_rosout]: Publisher already registered for provided node name. If this is due to multiple nodes with the same name then all logs for that logger name will go out over the existing publisher. As soon as any node with that name is destructed it will unregister the publisher, preventing any further logs for that name from being published on the rosout topic.
+[pick_by_xyz-5] [INFO] [1785401455.464894653] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0 seconds
+[pick_by_xyz-5] [INFO] [1785401455.464945707] [moveit_robot_model.robot_model]: Loading robot model 'piper'...
+[pick_by_xyz-5] [INFO] [1785401455.464955346] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[pick_by_xyz-5] [WARN] [1785401455.666960024] [moveit_ros.robot_model_loader]: No kinematics plugins defined. Fill and load kinematics.yaml!
+[pick_by_xyz-5] [INFO] [1785401455.677439249] [move_group_interface]: Ready to take commands for planning group arm.
+[pick_by_xyz-5] [INFO] [1785401455.682957006] [move_group_interface]: Ready to take commands for planning group gripper.
+[pick_by_xyz-5] [INFO] [1785401455.690027478] [pick_takeaway_bag]: Mounted-scene collision geometry added in base_link: Go2 body, adapter, pickup platform, and side drop platform.
+[pick_by_xyz-5] [INFO] [1785401456.190128866] [pick_takeaway_bag]: 0. Returning arm to named target 'zero' before pick
+[pick_by_xyz-5] [INFO] [1785401456.191031357] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[pick_by_xyz-5] [INFO] [1785401456.193108443] [pick_takeaway_bag]: Arm is already at named target 'zero'.
+[pick_by_xyz-5] [INFO] [1785401456.493201782] [pick_takeaway_bag]: 1. Moving arm to named target 'takeaway_bag_pregrasp'
+[pick_by_xyz-5] [INFO] [1785401456.493379738] [move_group_interface]: MoveGroup action client/server ready
+[pick_by_xyz-5] [INFO] [1785401456.493754298] [move_group_interface]: Planning request accepted
+[pick_by_xyz-5] [INFO] [1785401456.511686866] [move_group_interface]: Planning request complete!
+[pick_by_xyz-5] [INFO] [1785401456.512653961] [move_group_interface]: time taken to generate plan: 0.0156568 seconds
+[pick_by_xyz-5] [INFO] [1785401456.513010641] [move_group_interface]: Execute request accepted
+[pick_by_xyz-5] [INFO] [1785401459.064510007] [move_group_interface]: Execute request success!
+[pick_by_xyz-5] [INFO] [1785401459.265721433] [pick_takeaway_bag]: Named pregrasp TCP: position=(0.340, -0.000, 0.158), orientation=(0.5194, 0.5194, 0.4798, 0.4799)
+[pick_by_xyz-5] [INFO] [1785401459.265778913] [pick_takeaway_bag]: Using horizontal handle-grasp pitch 1.650 rad, joint6/TCP roll 1.571 rad, and bag yaw delta 0.021 rad (orientation=0.5139, 0.5248, 0.4848, 0.4748)
+[pick_by_xyz-5] [INFO] [1785401459.265787922] [pick_takeaway_bag]: 2. Opening gripper with position control
+[pick_by_xyz-5] [INFO] [1785401459.265992209] [move_group_interface]: MoveGroup action client/server ready
+[pick_by_xyz-5] [INFO] [1785401459.266398826] [move_group_interface]: Planning request accepted
+[pick_by_xyz-5] [INFO] [1785401459.279798613] [move_group_interface]: Planning request complete!
+[pick_by_xyz-5] [INFO] [1785401459.279878441] [move_group_interface]: time taken to generate plan: 0.0121642 seconds
+[pick_by_xyz-5] [INFO] [1785401459.280259357] [move_group_interface]: Execute request accepted
+[pick_by_xyz-5] [INFO] [1785401459.331711507] [move_group_interface]: Execute request success!
+[pick_by_xyz-5] [INFO] [1785401459.332136353] [pick_takeaway_bag]: Takeaway bag origin=(0.565, -0.007, 0.001), handle centre=(0.565, -0.007, 0.161), inserted TCP target=(0.604, -0.006, 0.158)
+[pick_by_xyz-5] [INFO] [1785401459.332162125] [pick_takeaway_bag]: 3. Planning to horizontal rear approach pose (0.584, -0.007, 0.159)
+[pick_by_xyz-5] [INFO] [1785401459.332306208] [move_group_interface]: MoveGroup action client/server ready
+[pick_by_xyz-5] [INFO] [1785401459.332716177] [move_group_interface]: Planning request accepted
+[pick_by_xyz-5] [INFO] [1785401459.359371039] [move_group_interface]: Planning request complete!
+[pick_by_xyz-5] [INFO] [1785401459.360025314] [move_group_interface]: time taken to generate plan: 0.0250815 seconds
+[pick_by_xyz-5] [INFO] [1785401459.360359366] [move_group_interface]: Execute request accepted
+[pick_by_xyz-5] [INFO] [1785401461.411759270] [move_group_interface]: Execute request success!
+[pick_by_xyz-5] [INFO] [1785401461.412394548] [pick_takeaway_bag]: 4. Probing horizontally from rear to front
+[pick_by_xyz-5] [INFO] [1785401461.413530589] [pick_takeaway_bag]: Cartesian path achieved 100.0%, error code=1
+[pick_by_xyz-5] [INFO] [1785401461.413812958] [move_group_interface]: Execute request accepted
+[pick_by_xyz-5] [INFO] [1785401462.215136574] [move_group_interface]: Execute request success!
+[pick_by_xyz-5] [INFO] [1785401462.215763890] [pick_takeaway_bag]: 5. Switching gripper to effort control
+[pick_by_xyz-5] [INFO] [1785401462.215808658] [pick_takeaway_bag]: Requesting controller switch: position -> effort
+[pick_by_xyz-5] [INFO] [1785401462.218684731] [pick_takeaway_bag]: Controller switch succeeded.
+[pick_by_xyz-5] [INFO] [1785401462.218700585] [pick_takeaway_bag]: 6. Applying 8.00 N per finger
+[pick_by_xyz-5] [INFO] [1785401464.218835633] [pick_takeaway_bag]: 6.5. Locking the closed physical grasp before lift
+[pick_by_xyz-5] [INFO] [1785401464.221897623] [pick_takeaway_bag]: Gazebo stable-grasp: Takeaway bag attached for transport.
+[pick_by_xyz-5] [WARN] [1785401464.421979512] [pick_takeaway_bag]: 7. MoveIt virtual attachment disabled for physical-grasp diagnosis.
+[pick_by_xyz-5] [INFO] [1785401464.422001373] [pick_takeaway_bag]: 8. Directly lifting vertically 0.200 m to bag-bottom Z=0.201 at velocity scale=0.100, acceleration scale=0.010
+[pick_by_xyz-5] [INFO] [1785401464.479194845] [pick_takeaway_bag]: Cartesian path achieved 90.2%, error code=1
+[pick_by_xyz-5] [ERROR] [1785401464.479217124] [pick_takeaway_bag]: Cartesian path incomplete; trajectory will not be executed.
+[pick_by_xyz-5] [ERROR] [1785401464.479243035] [pick_takeaway_bag]: Lift motion failed.
+[pick_by_xyz-5] [INFO] [1785401464.579337688] [pick_takeaway_bag]: Requesting controller switch: effort -> position
+[pick_by_xyz-5] [INFO] [1785401464.582699647] [pick_takeaway_bag]: Controller switch succeeded.
+[pick_by_xyz-5] [INFO] [1785401464.584144528] [pick_takeaway_bag]: Gazebo stable-grasp: Takeaway bag detached for release.
+[ERROR] [pick_by_xyz-5]: process has died [pid 153900, exit code 1, cmd '/home/zyw/piper_pick_ws/install/piper_pick_demo/lib/piper_pick_demo/pick_by_xyz --ros-args -r __node:=pick_takeaway_bag --params-file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/config/takeaway_bag_pick.yaml --params-file /tmp/launch_params_a_304fiw'].

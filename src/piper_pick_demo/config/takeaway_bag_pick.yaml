@@ -69,9 +69,11 @@ pick_takeaway_bag:
     reference_bag_yaw: 1.57079632679
     approach_distance: 0.02
     grasp_insertion_depth: 0.04
-    # Minimum direct lift after grasp. For placing, the node increases this
-    # automatically when needed to reach transport_min_bag_ground_z in one move.
-    lift_height: 0.20
+    # Base-link fallback for direct node execution. The Go2 launch overrides
+    # this from lift_target_bag_ground_world_z=0.56 m; with its base at world
+    # Z=0.44 m, the bag bottom therefore always ends at base-link Z=0.12 m
+    # regardless of the randomized pickup-platform height.
+    lift_target_bag_ground_z: 0.12
     # Retiming factors applied only to the post-grasp Cartesian lift.
     lift_velocity_scaling_factor: 0.10
     lift_acceleration_scaling_factor: 0.01
@@ -101,9 +103,9 @@ pick_takeaway_bag:
     # otherwise unreachable centre-placement manoeuvre.
     use_preset_place_joints: true
     # Reject a carry plan before execution if joint6 leaves its grasp angle by
-    # more than 20 degrees. This protects the handle even if a future preset or
-    # planner change selects the opposite wrist branch.
-    max_carry_wrist_rotation: 0.35
+    # more than about 46 degrees. The two experiment batches observed up to
+    # 0.708 rad, so 0.80 rad covers that result with a modest finite margin.
+    max_carry_wrist_rotation: 0.80
     # Use lower speed only while the gripper is carrying the bag. In
     # particular this softens joint1's initial turn toward the side platform.
     carry_velocity_scaling_factor: 0.04

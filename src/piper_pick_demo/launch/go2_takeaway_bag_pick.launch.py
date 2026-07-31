@@ -12,6 +12,7 @@ PLATFORM_X = "0.60"
 DROP_PLATFORM_X = "0.20"
 DROP_PLATFORM_Y = "0.50"
 DROP_PLATFORM_SURFACE_WORLD_Z = "0.30"
+LIFT_TARGET_BAG_GROUND_WORLD_Z = "0.56"
 PLACE_X = DROP_PLATFORM_X
 PLACE_Y = DROP_PLATFORM_Y
 
@@ -22,6 +23,9 @@ def generate_launch_description():
     forwarded_arguments = {
         "support_surface_world_z": MOUNT_SURFACE_WORLD_Z,
         "piper_base_world_z": MOUNT_SURFACE_WORLD_Z,
+        "lift_target_bag_ground_world_z": LaunchConfiguration(
+            "lift_target_bag_ground_world_z"
+        ),
         "platform_x": PLATFORM_X,
         "platform_y": "0.00",
         "manage_pickup_platform": "true",
@@ -109,6 +113,13 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "transport_min_bag_ground_z",
             default_value="0.10",
+        ),
+        DeclareLaunchArgument(
+            "lift_target_bag_ground_world_z",
+            default_value=LIFT_TARGET_BAG_GROUND_WORLD_Z,
+            description=(
+                "World Z reached by the bag bottom after the dynamic lift."
+            ),
         ),
         DeclareLaunchArgument("place_descent_steps", default_value="4"),
         DeclareLaunchArgument(

@@ -85,6 +85,11 @@ install(
 )
 
 install(
+  FILES REAL_HARDWARE.md REAL_HARDWARE_ZH.md
+  DESTINATION share/${PROJECT_NAME}
+)
+
+install(
   PROGRAMS scripts/reset_takeaway_bag.sh
   DESTINATION lib/${PROJECT_NAME}
 )
@@ -94,6 +99,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_go2_scene_assets
     test/test_go2_scene_assets.py
+  )
+  ament_add_pytest_test(
+    test_real_hardware_assets
+    test/test_real_hardware_assets.py
   )
 endif()
 

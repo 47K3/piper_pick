@@ -34,7 +34,10 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>gazebo_msgs</exec_depend>
   <exec_depend>go2_description</exec_depend>
+  <exec_depend>piper</exec_depend>
   <exec_depend>piper_gazebo</exec_depend>
+  <exec_depend>piper_msgs</exec_depend>
+  <exec_depend>piper_with_gripper_moveit</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-yaml</test_depend>

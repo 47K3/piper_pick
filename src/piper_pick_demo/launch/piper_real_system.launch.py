@@ -1,0 +1,183 @@
+"""
+Start the physical PiPER driver, guarded trajectory bridge, and MoveIt.
+
+This launch intentionally omits ros2_control's mock GenericSystem.  It also
+keeps both the vendor driver and the trajectory bridge unarmed at startup.
+"""
+
+import os
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.actions import IncludeLaunchDescription
+from launch.actions import LogInfo
+from launch.actions import OpaqueFunction
+from launch.actions import TimerAction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def _moveit_launch(package_share, filename):
+    return PythonLaunchDescriptionSource(
+        os.path.join(package_share, "launch", filename)
+    )
+
+
+def _find_existing_piper_drivers(process_root=Path("/proc")):
+    """Return physical PiPER driver processes visible under a procfs root."""
+    matches = []
+    for process_directory in process_root.iterdir():
+        if not process_directory.name.isdigit():
+            continue
+        try:
+            command_line = (process_directory / "cmdline").read_bytes()
+        except OSError:
+            continue
+        command = command_line.replace(b"\0", b" ").decode(
+            errors="replace"
+        ).strip()
+        if "piper_single_ctrl" in command:
+            matches.append(f"pid={process_directory.name}: {command}")
+    return matches
+
+
+def _reject_existing_piper_driver(_context):
+    """Abort before opening CAN when another PiPER driver is already running."""
+    matches = _find_existing_piper_drivers()
+
+    if matches:
+        details = " | ".join(matches)
+        raise RuntimeError(
+            "Refusing to start a second physical PiPER driver. Stop the "
+            "existing driver with Ctrl+C, verify it has exited, and launch "
+            f"again. Existing process: {details}"
+        )
+
+    return [LogInfo(msg="Preflight passed: no existing PiPER driver found.")]
+
+
+def generate_launch_description():
+    moveit_share = get_package_share_directory(
+        "piper_with_gripper_moveit"
+    )
+
+    can_port = LaunchConfiguration("can_port")
+    use_rviz = LaunchConfiguration("use_rviz")
+    gripper_multiple = LaunchConfiguration("gripper_val_mutiple")
+
+    driver = Node(
+        package="piper",
+        executable="piper_single_ctrl",
+        name="piper_ctrl_single_node",
+        output="screen",
+        parameters=[{
+            "can_port": can_port,
+            # Never auto-enable a physical arm from a launch file.
+            "auto_enable": False,
+            "gripper_exist": True,
+            "gripper_val_mutiple": ParameterValue(
+                gripper_multiple, value_type=int
+            ),
+        }],
+        remappings=[
+            ("joint_ctrl_single", "/joint_commands"),
+        ],
+    )
+
+    bridge = Node(
+        package="piper",
+        executable="piper_real_trajectory_bridge",
+        name="piper_real_trajectory_bridge",
+        output="screen",
+        parameters=[{
+            "feedback_topic": "/joint_states_feedback",
+            "command_topic": "/joint_commands",
+            "arm_status_topic": "/arm_status",
+            "gripper_val_mutiple": ParameterValue(
+                gripper_multiple, value_type=int
+            ),
+            "publish_rate_hz": ParameterValue(
+                LaunchConfiguration("bridge_rate_hz"), value_type=float
+            ),
+            "feedback_timeout": ParameterValue(
+                LaunchConfiguration("feedback_timeout"), value_type=float
+            ),
+            "max_start_error": ParameterValue(
+                LaunchConfiguration("max_start_error"), value_type=float
+            ),
+            "max_tracking_error": ParameterValue(
+                LaunchConfiguration("max_tracking_error"), value_type=float
+            ),
+            "max_planned_joint_speed": ParameterValue(
+                LaunchConfiguration("max_planned_joint_speed"),
+                value_type=float,
+            ),
+            "max_command_step": ParameterValue(
+                LaunchConfiguration("max_command_step"), value_type=float
+            ),
+            "arm_speed_percent": ParameterValue(
+                LaunchConfiguration("arm_speed_percent"), value_type=float
+            ),
+            "gripper_speed_percent": ParameterValue(
+                LaunchConfiguration("gripper_speed_percent"),
+                value_type=float,
+            ),
+            "default_gripper_effort": ParameterValue(
+                LaunchConfiguration("default_gripper_effort"),
+                value_type=float,
+            ),
+            "max_gripper_effort": 3.0,
+        }],
+    )
+
+    moveit_actions = [
+        IncludeLaunchDescription(
+            _moveit_launch(
+                moveit_share, "static_virtual_joint_tfs.launch.py"
+            )
+        ),
+        IncludeLaunchDescription(
+            _moveit_launch(moveit_share, "rsp.launch.py")
+        ),
+        IncludeLaunchDescription(
+            _moveit_launch(moveit_share, "move_group.launch.py")
+        ),
+        IncludeLaunchDescription(
+            _moveit_launch(moveit_share, "moveit_rviz.launch.py"),
+            condition=IfCondition(use_rviz),
+        ),
+    ]
+
+    return LaunchDescription([
+        DeclareLaunchArgument("can_port", default_value="can0"),
+        DeclareLaunchArgument("use_rviz", default_value="true"),
+        DeclareLaunchArgument("gripper_val_mutiple", default_value="2"),
+        DeclareLaunchArgument("bridge_rate_hz", default_value="50.0"),
+        DeclareLaunchArgument("feedback_timeout", default_value="0.25"),
+        DeclareLaunchArgument("max_start_error", default_value="0.03"),
+        DeclareLaunchArgument("max_tracking_error", default_value="0.20"),
+        DeclareLaunchArgument(
+            "max_planned_joint_speed", default_value="0.35"
+        ),
+        DeclareLaunchArgument("max_command_step", default_value="0.007"),
+        DeclareLaunchArgument("arm_speed_percent", default_value="5.0"),
+        DeclareLaunchArgument(
+            "gripper_speed_percent", default_value="3.0"
+        ),
+        DeclareLaunchArgument(
+            "default_gripper_effort", default_value="1.0"
+        ),
+        OpaqueFunction(function=_reject_existing_piper_driver),
+        LogInfo(msg=(
+            "REAL ROBOT SYSTEM: driver auto-enable is OFF and trajectory "
+            "execution is LOCKED. No mock ros2_control system is started."
+        )),
+        driver,
+        bridge,
+        TimerAction(period=1.0, actions=moveit_actions),
+    ])

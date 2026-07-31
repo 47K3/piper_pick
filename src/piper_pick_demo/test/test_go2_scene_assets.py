@@ -25,6 +25,7 @@ DROP_PLATFORM_Y = 0.50
 PLACE_X = 0.20
 PLACE_Y = 0.50
 DROP_PLATFORM_HEIGHT = 0.30
+LIFT_TARGET_BAG_GROUND_WORLD_Z = 0.56
 MOUNT_MATERIALS = {
     "mount_graphite",
     "mount_shell",
@@ -446,6 +447,10 @@ class Go2SceneAssetTests(unittest.TestCase):
             pick_wrapper,
         )
         self.assertIn(
+            'LIFT_TARGET_BAG_GROUND_WORLD_Z = "0.56"',
+            pick_wrapper,
+        )
+        self.assertIn(
             'DeclareLaunchArgument("place_after_pick", default_value="true")',
             pick_wrapper,
         )
@@ -467,12 +472,44 @@ class Go2SceneAssetTests(unittest.TestCase):
         )
         self.assertIn('"-z", str(bag_world_z)', source)
         self.assertIn('"bag_ground_z": bag_base_ground_z', source)
+        self.assertIn(
+            '"lift_target_bag_ground_z": lift_target_bag_ground_z',
+            source,
+        )
         self.assertIn('"platform_z": platform_collision_z', source)
         self.assertIn(
             "place_ground_z = place_surface_world_z - piper_base_world_z",
             source,
         )
         self.assertIn('"place_ground_z": place_ground_z', source)
+
+    def test_dynamic_lift_uses_one_world_height_for_every_platform(self):
+        launch_module = runpy.run_path(
+            PACKAGE_ROOT / "launch/takeaway_bag_pick.launch.py"
+        )
+        lift_target_base_z = launch_module["_lift_target_base_z"]
+
+        expected_base_target = (
+            LIFT_TARGET_BAG_GROUND_WORLD_Z - MOUNT_HEIGHT
+        )
+        for platform_world_z in (0.32, 0.44, 0.5594):
+            target_base_z = lift_target_base_z(
+                LIFT_TARGET_BAG_GROUND_WORLD_Z,
+                platform_world_z,
+                MOUNT_HEIGHT,
+            )
+            self.assertAlmostEqual(target_base_z, expected_base_target)
+            self.assertAlmostEqual(
+                target_base_z - (platform_world_z - MOUNT_HEIGHT),
+                LIFT_TARGET_BAG_GROUND_WORLD_Z - platform_world_z,
+            )
+
+        self.assertAlmostEqual(
+            lift_target_base_z(0.56, 0.56, MOUNT_HEIGHT),
+            expected_base_target,
+        )
+        with self.assertRaises(ValueError):
+            lift_target_base_z(0.56, 0.561, MOUNT_HEIGHT)
 
     def test_random_scene_sampling_is_reproducible_and_bounded(self):
         launch_module = runpy.run_path(
@@ -600,6 +637,35 @@ class Go2SceneAssetTests(unittest.TestCase):
             joint_limits["default_velocity_scaling_factor"],
             float,
         )
+        expected_position_limits = {
+            "joint1": (-2.718, 2.718),
+            "joint2": (-0.10, 3.24),
+            "joint3": (-3.067, 0.10),
+            "joint4": (-1.845, 1.845),
+            "joint5": (-1.32, 1.32),
+            "joint6": (-2.1944, 2.1944),
+        }
+        for joint_name, (minimum, maximum) in (
+            expected_position_limits.items()
+        ):
+            limit = joint_limits["joint_limits"][joint_name]
+            self.assertTrue(limit["has_position_limits"])
+            self.assertAlmostEqual(limit["min_position"], minimum)
+            self.assertAlmostEqual(limit["max_position"], maximum)
+
+        gazebo_description = ElementTree.parse(
+            PIPER_DESCRIPTION_ROOT
+            / "urdf/piper_description_gazebo.xacro"
+        ).getroot()
+        for joint_name, (minimum, maximum) in (
+            expected_position_limits.items()
+        ):
+            urdf_limit = gazebo_description.find(
+                f"./joint[@name='{joint_name}']/limit"
+            )
+            self.assertIsNotNone(urdf_limit)
+            self.assertAlmostEqual(float(urdf_limit.get("lower")), minimum)
+            self.assertAlmostEqual(float(urdf_limit.get("upper")), maximum)
 
         kinematics = yaml.safe_load(
             (MOVEIT_CONFIG_ROOT / "kinematics.yaml").read_text(
@@ -651,7 +717,7 @@ class Go2SceneAssetTests(unittest.TestCase):
         ]
         self.assertEqual(workflow_offsets, sorted(workflow_offsets))
         self.assertIn(
-            "transport_min_bag_ground_z - bag_ground_z",
+            "direct_lift_target_bag_ground_z - bag_ground_z",
             picker_source,
         )
         self.assertIn("direct_lift_distance", picker_source)
@@ -718,7 +784,10 @@ class Go2SceneAssetTests(unittest.TestCase):
             pick_config["transport_min_bag_ground_z"],
             0.10,
         )
-        self.assertEqual(pick_config["lift_height"], 0.20)
+        self.assertAlmostEqual(
+            pick_config["lift_target_bag_ground_z"],
+            LIFT_TARGET_BAG_GROUND_WORLD_Z - MOUNT_HEIGHT,
+        )
         self.assertEqual(
             pick_config["lift_velocity_scaling_factor"],
             0.10,
@@ -731,7 +800,7 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertEqual(pick_config["place_release_clearance"], 0.02)
         self.assertEqual(pick_config["pre_release_settle_seconds"], 1.0)
         self.assertTrue(pick_config["use_preset_place_joints"])
-        self.assertEqual(pick_config["max_carry_wrist_rotation"], 0.35)
+        self.assertEqual(pick_config["max_carry_wrist_rotation"], 0.80)
         self.assertEqual(pick_config["carry_velocity_scaling_factor"], 0.04)
         self.assertEqual(
             pick_config["carry_acceleration_scaling_factor"],

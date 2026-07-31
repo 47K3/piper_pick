@@ -85,8 +85,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-2.618"
-      upper="2.618"
+      lower="-2.718"
+      upper="2.718"
       effort="100"
       velocity="5" />
   </joint>
@@ -135,8 +135,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="0"
-      upper="3.14"
+      lower="-0.10"
+      upper="3.24"
       effort="100"
       velocity="5" />
   </joint>
@@ -185,8 +185,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-2.967"
-      upper="0"
+      lower="-3.067"
+      upper="0.10"
       effort="100"
       velocity="5" />
   </joint>
@@ -234,8 +234,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-1.745"
-      upper="1.745"
+      lower="-1.845"
+      upper="1.845"
       effort="100"
       velocity="5" />
   </joint>
@@ -283,8 +283,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-1.22"
-      upper="1.22"
+      lower="-1.32"
+      upper="1.32"
       effort="100"
       velocity="5" />
   </joint>
@@ -332,8 +332,8 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-2.0944"
-      upper="2.0944"
+      lower="-2.1944"
+      upper="2.1944"
       effort="100"
       velocity="3" />
   </joint>
@@ -569,8 +569,8 @@
       </hardware>
       <joint name="joint1">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-2.718</param>
+              <param name="max">2.718</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>
@@ -579,8 +579,8 @@
       </joint>
       <joint name="joint2">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-0.10</param>
+              <param name="max">3.24</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>
@@ -589,8 +589,8 @@
       </joint>
       <joint name="joint3">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-3.067</param>
+              <param name="max">0.10</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>
@@ -599,8 +599,8 @@
       </joint>
       <joint name="joint4">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-1.845</param>
+              <param name="max">1.845</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>
@@ -609,8 +609,8 @@
       </joint>
       <joint name="joint5">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-1.32</param>
+              <param name="max">1.32</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>
@@ -619,8 +619,8 @@
       </joint>
       <joint name="joint6">
           <command_interface name="position">
-              <param name="min">-1</param>
-              <param name="max">1</param>
+              <param name="min">-2.1944</param>
+              <param name="max">2.1944</param>
           </command_interface>
           <state_interface name="position">
               <param name="initial_value">0.0</param>

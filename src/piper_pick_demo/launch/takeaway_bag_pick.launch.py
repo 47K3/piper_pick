@@ -47,6 +47,22 @@ def _integer(context, argument_name):
         raise ValueError(f"{argument_name} must be an integer") from error
 
 
+def _lift_target_base_z(
+    target_bag_ground_world_z,
+    initial_bag_ground_world_z,
+    piper_base_world_z,
+):
+    if (
+        target_bag_ground_world_z + 1.0e-6
+        < initial_bag_ground_world_z
+    ):
+        raise ValueError(
+            "lift_target_bag_ground_world_z must not be below the initial "
+            f"bag-bottom world Z ({initial_bag_ground_world_z:.4f} m)"
+        )
+    return target_bag_ground_world_z - piper_base_world_z
+
+
 def _sample_scene(
     fixed_pose,
     fixed_platform_surface_world_z,
@@ -181,6 +197,10 @@ def _launch_setup(
         "support_surface_world_z",
     )
     piper_base_world_z = _finite_float(context, "piper_base_world_z")
+    lift_target_bag_ground_world_z = _finite_float(
+        context,
+        "lift_target_bag_ground_world_z",
+    )
     platform_x = _finite_float(context, "platform_x")
     platform_y = _finite_float(context, "platform_y")
     manage_pickup_platform = _boolean(context, "manage_pickup_platform")
@@ -268,6 +288,11 @@ def _launch_setup(
     bag_base_ground_z = (
         platform_surface_world_z - piper_base_world_z + bag_ground_z
     )
+    lift_target_bag_ground_z = _lift_target_base_z(
+        lift_target_bag_ground_world_z,
+        bag_world_z,
+        piper_base_world_z,
+    )
     platform_base_z = platform_surface_world_z - piper_base_world_z
     platform_collision_z = (
         platform_base_z - PLATFORM_TOP_THICKNESS / 2.0
@@ -284,7 +309,9 @@ def _launch_setup(
             f"base_link=(x={bag_x:.4f}, y={bag_y:.4f}, "
             f"ground_z={bag_base_ground_z:.4f}, yaw={bag_yaw:.4f}), "
             f"bag_world_z={bag_world_z:.4f}, "
-            f"platform_top_world_z={platform_surface_world_z:.4f}"
+            f"platform_top_world_z={platform_surface_world_z:.4f}, "
+            f"lift_target_bag_world_z="
+            f"{lift_target_bag_ground_world_z:.4f}"
         )
     else:
         pose_message = (
@@ -292,7 +319,9 @@ def _launch_setup(
             f"base_link=(x={bag_x:.4f}, y={bag_y:.4f}, "
             f"ground_z={bag_base_ground_z:.4f}, yaw={bag_yaw:.4f}), "
             f"bag_world_z={bag_world_z:.4f}, "
-            f"platform_top_world_z={platform_surface_world_z:.4f}"
+            f"platform_top_world_z={platform_surface_world_z:.4f}, "
+            f"lift_target_bag_world_z="
+            f"{lift_target_bag_ground_world_z:.4f}"
         )
 
     spawn_bag = Node(
@@ -333,6 +362,7 @@ def _launch_setup(
                 "bag_x": bag_x,
                 "bag_y": bag_y,
                 "bag_ground_z": bag_base_ground_z,
+                "lift_target_bag_ground_z": lift_target_bag_ground_z,
                 "bag_yaw": bag_yaw,
                 "platform_x": platform_x,
                 "platform_y": platform_y,
@@ -566,6 +596,13 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument("piper_base_world_z", default_value="0.00"),
+        DeclareLaunchArgument(
+            "lift_target_bag_ground_world_z",
+            default_value="0.56",
+            description=(
+                "World Z reached by the bag bottom after the dynamic lift."
+            ),
+        ),
         DeclareLaunchArgument("platform_x", default_value="0.60"),
         DeclareLaunchArgument("platform_y", default_value="0.00"),
         DeclareLaunchArgument(

@@ -1,0 +1,11 @@
+trial,seed,success,previous_success,previous_failure_category,lift_target_world_z_m,joint6_limit_rad,bag_x_m,bag_y_m,bag_ground_z_m,bag_yaw_rad,platform_top_world_z_m,dynamic_lift_m,probe_fraction_pct,stable_grasp_success,lift_fraction_pct,carry_joint6_delta_rad,result_summary,video_duration_s,video,trial_log
+1,3786694900,1,0,stable_grasp_distance,0.56,0.80,0.5506,-0.0628,0.0359,1.5851,0.4759,0.084,100.0,1,100.0,0.486,success,54.290,videos/trial_01_seed_3786694900.mp4,logs/trial_01_seed_3786694900.log
+2,551890026,1,0,carry_wrist_safety,0.56,0.80,0.5727,0.0277,-0.0877,1.4177,0.3523,0.208,100.0,1,100.0,0.755,success,58.394,videos/trial_02_seed_551890026.mp4,logs/trial_02_seed_551890026.log
+3,1283836369,1,0,lift_path,0.56,0.80,0.5131,-0.0112,0.0897,1.7421,0.5297,0.030,100.0,1,100.0,0.595,success,48.194,videos/trial_03_seed_1283836369.mp4,logs/trial_03_seed_1283836369.log
+4,2135494322,1,0,lift_path,0.56,0.80,0.5883,0.0437,0.1108,1.5233,0.5508,0.009,100.0,1,100.0,0.572,success,44.493,videos/trial_04_seed_2135494322.mp4,logs/trial_04_seed_2135494322.log
+5,3572482628,1,0,pre_pick_state_sync,0.56,0.80,0.4789,0.0634,0.1086,1.4660,0.5486,0.011,100.0,1,100.0,0.654,success,45.195,videos/trial_05_seed_3572482628.mp4,logs/trial_05_seed_3572482628.log
+6,3362225611,1,1,success,0.56,0.80,0.5961,-0.0009,-0.0783,1.5412,0.3617,0.198,100.0,1,100.0,0.155,success,56.493,videos/trial_06_seed_3362225611.mp4,logs/trial_06_seed_3362225611.log
+7,1987311832,1,0,lift_path,0.56,0.80,0.4895,0.0428,0.1194,1.5109,0.5594,0.001,100.0,1,100.0,0.457,success,41.195,videos/trial_07_seed_1987311832.mp4,logs/trial_07_seed_1987311832.log
+8,4169222937,1,1,success,0.56,0.80,0.5634,0.0384,-0.0432,1.6250,0.3968,0.163,100.0,1,100.0,0.061,success,54.793,videos/trial_08_seed_4169222937.mp4,logs/trial_08_seed_4169222937.log
+9,1919610401,1,0,lift_path,0.56,0.80,0.5646,-0.0071,0.0007,1.5917,0.4407,0.119,100.0,1,100.0,0.145,success,53.492,videos/trial_09_seed_1919610401.mp4,logs/trial_09_seed_1919610401.log
+10,1764887912,1,1,success,0.56,0.80,0.5863,-0.0095,-0.0693,1.6137,0.3707,0.189,100.0,1,100.0,0.293,success,55.894,videos/trial_10_seed_1764887912.mp4,logs/trial_10_seed_1764887912.log
