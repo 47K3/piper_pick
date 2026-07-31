@@ -17,6 +17,7 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.py')),
+        (os.path.join('share', package_name), ['SAFE_DISABLE.md']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -29,6 +30,9 @@ setup(
         'console_scripts': [
             'piper_single_ctrl = piper.piper_ctrl_single_node:main',
             'piper_read_slave_joint = piper.piper_read_slave_joint:main',
+            'piper_safe_disable = piper.safe_disable_node:main',
+            'piper_real_trajectory_bridge = '
+            'piper.real_trajectory_bridge:main',
         ],
     },
 )

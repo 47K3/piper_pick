@@ -1,6 +1,11 @@
 import os
 from launch import LaunchDescription
-from launch.actions import ExecuteProcess, RegisterEventHandler
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    RegisterEventHandler,
+)
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -21,6 +26,10 @@ def generate_launch_description():
     robot_name_in_model = 'piper'
     package_name = 'piper_description'
     urdf_name = "piper_description_gazebo.xacro"
+    robot_x = LaunchConfiguration("robot_x")
+    robot_y = LaunchConfiguration("robot_y")
+    robot_z = LaunchConfiguration("robot_z")
+    robot_yaw = LaunchConfiguration("robot_yaw")
 
     pkg_share = FindPackageShare(package=package_name).find(package_name) 
     urdf_model_path = os.path.join(pkg_share, f'urdf/{urdf_name}')
@@ -64,7 +73,15 @@ def generate_launch_description():
     spawn_entity_cmd = Node(
         package='gazebo_ros', 
         executable='spawn_entity.py',
-        arguments=['-entity', robot_name_in_model,  '-topic', 'robot_description'], output='screen')
+        arguments=[
+            '-entity', robot_name_in_model,
+            '-topic', 'robot_description',
+            '-x', robot_x,
+            '-y', robot_y,
+            '-z', robot_z,
+            '-Y', robot_yaw,
+        ],
+        output='screen')
 
     # 关节状态发布器
     load_joint_state_controller = ExecuteProcess(
@@ -117,6 +134,10 @@ def generate_launch_description():
 
     ld = LaunchDescription()
 
+    ld.add_action(DeclareLaunchArgument("robot_x", default_value="0.0"))
+    ld.add_action(DeclareLaunchArgument("robot_y", default_value="0.0"))
+    ld.add_action(DeclareLaunchArgument("robot_z", default_value="0.0"))
+    ld.add_action(DeclareLaunchArgument("robot_yaw", default_value="0.0"))
     ld.add_action(close_evt1)
     ld.add_action(close_evt2)
     ld.add_action(node_gripper_mirror_controller)

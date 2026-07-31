@@ -1,0 +1,13 @@
+1785399594.1508639 [INFO] [launch]: All log files can be found below /home/zyw/piper_pick_ws/experiment_results/randomized_10_trials_20260730_160628/ros_logs/trial_07_seed_1330202519/2026-07-30-16-19-54-149203-zyw-Lenovo-Legion-R7000P2021H-142878
+1785399594.1510487 [INFO] [launch]: Default logging verbosity is set to INFO
+1785399594.1953735 [INFO] [launch.user]: Randomized takeaway-pick scene: seed=1330202519, base_link=(x=0.5467, y=0.0371, ground_z=0.0678, yaw=1.5569), bag_world_z=0.5078, platform_top_world_z=0.5078
+1785399594.1969833 [INFO] [ros2-1]: process started with pid [142886]
+1785399596.1107199 [INFO] [ros2-1]: process has finished cleanly [pid 142886]
+1785399596.3634481 [INFO] [spawn_entity.py-2]: process started with pid [142925]
+1785399597.9180219 [INFO] [spawn_entity.py-2]: process has finished cleanly [pid 142925]
+1785399598.1712663 [INFO] [ros2-3]: process started with pid [142953]
+1785399600.1735504 [INFO] [ros2-3]: process has finished cleanly [pid 142953]
+1785399600.4264126 [INFO] [spawn_entity.py-4]: process started with pid [143024]
+1785399602.3814802 [INFO] [spawn_entity.py-4]: process has finished cleanly [pid 143024]
+1785399604.3876386 [INFO] [pick_by_xyz-5]: process started with pid [143053]
+1785399617.6757469 [ERROR] [pick_by_xyz-5]: process has died [pid 143053, exit code 1, cmd '/home/zyw/piper_pick_ws/install/piper_pick_demo/lib/piper_pick_demo/pick_by_xyz --ros-args -r __node:=pick_takeaway_bag --params-file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/config/takeaway_bag_pick.yaml --params-file /tmp/launch_params_nhwmbvus'].

@@ -1,0 +1,18 @@
+[WARN] [1785401299.349526707] [rcl.logging_rosout]: Publisher already registered for provided node name. If this is due to multiple nodes with the same name then all logs for that logger name will go out over the existing publisher. As soon as any node with that name is destructed it will unregister the publisher, preventing any further logs for that name from being published on the rosout topic.
+[INFO] [1785401300.348144527] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0 seconds
+[INFO] [1785401300.348179797] [moveit_robot_model.robot_model]: Loading robot model 'piper'...
+[INFO] [1785401300.348192787] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[WARN] [1785401300.546408939] [moveit_ros.robot_model_loader]: No kinematics plugins defined. Fill and load kinematics.yaml!
+[INFO] [1785401300.559433935] [move_group_interface]: Ready to take commands for planning group arm.
+[INFO] [1785401300.565916401] [move_group_interface]: Ready to take commands for planning group gripper.
+[INFO] [1785401300.572520391] [pick_takeaway_bag]: Mounted-scene collision geometry added in base_link: Go2 body, adapter, pickup platform, and side drop platform.
+[INFO] [1785401301.072619142] [pick_takeaway_bag]: 0. Returning arm to named target 'zero' before pick
+[INFO] [1785401301.073520654] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[INFO] [1785401301.074804478] [move_group_interface]: MoveGroup action client/server ready
+[INFO] [1785401301.075323120] [move_group_interface]: Planning request accepted
+[INFO] [1785401301.094749566] [move_group_interface]: Planning request complete!
+[INFO] [1785401301.095223440] [move_group_interface]: time taken to generate plan: 0.0162922 seconds
+[INFO] [1785401301.095658202] [move_group_interface]: Execute request accepted
+[INFO] [1785401301.096007060] [move_group_interface]: Execute request aborted
+[ERROR] [1785401301.096558527] [move_group_interface]: MoveGroupInterface::execute() failed or timeout reached
+[ERROR] [1785401301.096648413] [pick_takeaway_bag]: Pre-pick homing failed; aborting this trial.

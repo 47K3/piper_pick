@@ -1,0 +1,91 @@
+pick_cube_real_node:
+  ros__parameters:
+    use_sim_time: false
+
+    # MOTION GATE: change to true only after every measured value below has
+    # been checked in base_link and check_config.py reports PASS.
+    measurements_confirmed: false
+    stage: preview
+    execute_motion: false
+
+    # The user supplied y=-0.39 m and measured a 110 x 70 x 140 mm carton.
+    # box_x and pickup_surface_z are still examples and must be measured.
+    box_x: 0.00
+    box_y: -0.39
+    pickup_surface_z: 0.00
+    # Rotate the carton so its measured 70 mm side is parallel to base_link X.
+    box_size_x: 0.07
+    box_size_y: 0.11
+    box_size_z: 0.14
+    box_mass_kg: 0.10
+
+    # No-handle body grasp across the measured 70 mm flexible-carton side.
+    # This equals the modelled maximum opening, so there is no insertion margin.
+    # The special tight-fit mode is limited to an empty, undamaged cardboard box
+    # and must first be exercised with stage:=pick_test.
+    box_grasp_width: 0.070
+    physical_gripper_max_opening: 0.070
+    gripper_open_half_width: 0.035
+    minimum_insertion_clearance: 0.0
+    flexible_carton_tight_fit: true
+    # Desired reduction of EACH half-opening after contact (2 mm total here).
+    grip_compression: 0.001
+    gripper_effort: 0.5
+    grasp_wait_seconds: 2.0
+
+    # No-handle upper-wall pinch. For the measured 140 mm height, this verified
+    # low pose uses a tool axis 15 deg from vertical. The descent remains in
+    # world Z and the finger closing axis remains horizontal along world X.
+    grasp_x: 0.00
+    grasp_y: -0.39
+    grasp_z: 0.12
+    grasp_roll: -3.14159265359
+    grasp_pitch: 0.26179938780
+    grasp_yaw: 1.57079632679
+
+    # Strict world-Z descent: pregrasp and grasp have identical x/y.
+    approach_offset_x: 0.0
+    approach_offset_y: 0.0
+    approach_offset_z: 0.04
+    pick_lift_distance: 0.04
+
+    # Controlled low-height release in front of +X; this is not a ballistic
+    # throw. place_x/place_y are the desired CARTON CENTRE coordinates.
+    place_x: 0.35
+    place_y: 0.00
+    place_surface_z: 0.00
+    release_clearance: 0.03
+    transport_extra_clearance: 0.03
+    release_settle_seconds: 1.0
+    # Rotate the same 15-degree top-down pinch around world Z for +X release.
+    # The exact high-transfer joint trajectory is stored and later reversed.
+    place_roll: -3.14159265359
+    place_pitch: 0.26179938780
+    place_yaw: 3.14159265359
+
+    # Table collision geometry. The collision top is kept 5 mm below the
+    # measured surface so that a resting object is not numerically penetrating.
+    table_x: 0.10
+    table_y: -0.05
+    table_size_x: 1.20
+    table_size_y: 1.10
+    table_thickness: 0.05
+    collision_surface_gap: 0.005
+    # Four table collision slabs leave this square half-size around base_link,
+    # avoiding a permanent table-vs-base collision while covering the work area.
+    base_cutout_half_size: 0.16
+
+    workspace_min_x: -0.50
+    workspace_max_x: 0.60
+    workspace_min_y: -0.50
+    workspace_max_y: 0.50
+    workspace_min_z: 0.02
+    workspace_max_z: 0.65
+    maximum_reach_radius: 0.58
+
+    arm_velocity_scale: 0.02
+    arm_acceleration_scale: 0.002
+    cartesian_step: 0.005
+    minimum_cartesian_fraction: 0.98
+    return_to_safe_park: true
+    safe_park_named_target: safe_park

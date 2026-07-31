@@ -1,0 +1,117 @@
+pick_takeaway_bag:
+  ros__parameters:
+    # Physical robot invariants. Do not replace this file with the Gazebo one.
+    use_sim_time: false
+    gripper_force_backend: piper_joint_command
+    use_gazebo_grasp_lock: false
+    real_gripper_hold_position: 0.0
+
+    pregrasp_named_target: takeaway_bag_pregrasp
+    return_to_zero_before_pick: false
+    zero_named_target: safe_park
+    return_to_zero_after_pick: true
+
+    # Fixed first-trial bag pose, expressed in the physical Piper base_link.
+    # Re-measure these four values before execution.
+    bag_x: 0.47
+    bag_y: 0.00
+    bag_ground_z: 0.00
+    bag_yaw: 1.57079632679
+
+    workspace_min_x: -0.55
+    workspace_min_y: -0.55
+    workspace_min_z: -0.10
+    workspace_max_x: 0.70
+    workspace_max_y: 0.55
+    workspace_max_z: 0.75
+
+    # Conservative collision geometry relative to the real Piper base_link.
+    # The defaults reproduce the static Go2 simulation and must be checked
+    # against the actual mount/platform before the bridge is armed.
+    add_mounted_scene_collision: true
+    go2_body_x: 0.00
+    go2_body_y: 0.00
+    go2_body_z: -0.12
+    go2_body_size_x: 0.3762
+    go2_body_size_y: 0.0935
+    go2_body_size_z: 0.114
+    mount_x: 0.00
+    mount_y: 0.00
+    mount_z: -0.033
+    mount_radius: 0.055
+    mount_height: 0.060
+    platform_x: 0.60
+    platform_y: 0.00
+    platform_z: -0.02
+    platform_size_x: 0.45
+    platform_size_y: 0.42
+    platform_size_z: 0.04
+    drop_platform_x: 0.20
+    drop_platform_y: 0.50
+    drop_platform_z: -0.16
+    drop_platform_size_x: 0.45
+    drop_platform_size_y: 0.42
+    drop_platform_size_z: 0.04
+
+    # The physical replica of takeaway_bag_20x10x10.sdf.
+    bag_length: 0.20
+    bag_depth: 0.10
+    bag_height: 0.10
+    handle_outer_width: 0.11
+    handle_diameter: 0.012
+    handle_mount_overlap: 0.001
+
+    grasp_offset_x: 0.00
+    grasp_offset_y: 0.00
+    grasp_offset_z: 0.00
+    grasp_pitch: 1.65
+    wrist_roll: 1.57079632679
+    reference_bag_yaw: 1.57079632679
+    approach_distance: 0.02
+    grasp_insertion_depth: 0.04
+
+    # Physical motion is deliberately slower than the Gazebo experiment.
+    arm_velocity_scaling_factor: 0.03
+    arm_acceleration_scaling_factor: 0.005
+    # Base-link bag-bottom target used only when the node is started directly.
+    # The guarded real launch computes this target from bag_ground_z+lift_height.
+    lift_target_bag_ground_z: 0.05
+    lift_velocity_scaling_factor: 0.02
+    lift_acceleration_scaling_factor: 0.002
+
+    # The real launch overrides these according to stage=pick_lift_return/full.
+    place_after_pick: false
+    return_to_grasp_before_release: true
+    retreat_after_pick_only: true
+
+    place_x: 0.20
+    place_y: 0.50
+    place_ground_z: -0.14
+    transport_min_bag_ground_z: 0.10
+    place_descent_steps: 4
+    place_release_clearance: 0.02
+    pre_release_settle_seconds: 1.5
+    use_preset_place_joints: true
+    max_carry_wrist_rotation: 0.35
+    carry_velocity_scaling_factor: 0.02
+    carry_acceleration_scaling_factor: 0.002
+    post_lift_joint5_raise_angle: 0.0
+    preset_place_high_joints:
+      [1.190294, 1.883355, -1.279222, -0.000014, -0.437725, 1.570815]
+    preset_place_release_joints:
+      [1.190296, 2.424946, -1.150109, -0.000004, -1.108429, 1.570804]
+    # Withdraw horizontally from the released bag before safe-park homing.
+    place_retreat_distance: 0.03
+    place_retreat_steps: 3
+
+    # joint7 is the MoveIt half-stroke; gripper_val_mutiple=2 in the driver.
+    gripper_open: 0.035
+    gripper_open_velocity_scale: 0.02
+    gripper_acceleration_scale: 0.002
+    gripper_force: 1.0
+    contact_wait_seconds: 2.0
+    hold_after_lift_seconds: 3.0
+
+    # Attach measured bag geometry to the TCP during real transport so MoveIt
+    # checks it against the Go2 and platform collision objects.
+    attach_moveit_object: true
