@@ -7,6 +7,12 @@ pick_takeaway_bag:
     real_gripper_hold_position: 0.0
 
     pregrasp_named_target: takeaway_bag_pregrasp
+    # Move the wrist away from joint5's -1.22 rad hardware limit and clear the
+    # Go2 head lidar. Equal-and-opposite offsets preserve the calibrated TCP
+    # orientation. FK for this model moves tcp_link about 5.9 mm toward
+    # base_link -X and 11.1 mm upward relative to the original named state.
+    pregrasp_joint2_offset: -0.10
+    pregrasp_joint5_offset: 0.10
     return_to_zero_before_pick: false
     zero_named_target: safe_park
     return_to_zero_after_pick: true
@@ -17,6 +23,18 @@ pick_takeaway_bag:
     bag_y: 0.00
     bag_ground_z: 0.00
     bag_yaw: 1.57079632679
+
+    # Optional perception handoff. The guarded real launch keeps this false
+    # unless explicitly requested and still requires its physical-motion token.
+    use_perception_pose: false
+    # handle_center consumes the measured handle centre directly. bag_origin
+    # retains compatibility with the original bag-bottom-centre interface.
+    perception_pose_semantics: handle_center
+    bag_pose_topic: /takeaway_pick/target_pose
+    bag_pose_frame: base_link
+    bag_pose_timeout: 10.0
+    bag_pose_max_age: 2.0
+    perception_lift_height: 0.05
 
     workspace_min_x: -0.55
     workspace_min_y: -0.55

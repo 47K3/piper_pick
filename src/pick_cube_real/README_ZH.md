@@ -14,17 +14,23 @@
 
 照片只能确认纸盒大致位于机械臂左侧，不能可靠确定 `x`、`z`、盒子尺寸、纸盒
 相对底座的朝向或 TCP 姿态。用户提供的 `y=-0.39 m` 已写入默认配置；其余默认
-数值只是便于显示航点的示例，`measurements_confirmed` 因此保持为 `false`，真机
-任务会被启动文件拒绝。
+数值最初只是便于显示航点的示例。当前配置保留了已完成真机 `pick_test` 的工作位姿，
+并把用户复测的夹持宽度更新为 74 mm；任何坐标变化后仍必须重新测量和预览。
 
 本方案按最新要求不使用提手，夹爪从上方下降，在盒顶以下 10–50 mm 处夹住两侧盒壁。
-PiPER 当前模型中 `joint7=0.035 m` 是单侧半行程，物理总开口约 70 mm。实测纸盒约为
-`110 × 70 × 140 mm`，因此必须在桌面上旋转纸盒，使 70 mm 边平行 `base_link` X；
-配置已相应写成 `box_size_x=0.070`、`box_size_y=0.110`。这属于零插入余量的柔性纸盒
-紧配模式：只允许空的、完好且能轻微弹性变形的纸盒，夹爪全开后低速贴边下探，并以
-最低 0.5 力度档夹持。必须先运行 `pick_test`；任一手指挂住盒沿、纸盒实际宽度超过
-70 mm 或纸板明显压溃时立即停止。程序仍硬性禁止超过 70 mm 的物体。普通刚性物体
-仍应保留至少 5 mm 插入裕量，即宽度不超过约 65 mm。
+PiPER 驱动按 `joint7=0.040 m`、`gripper_val_mutiple=2` 对应 80 mm SDK 行程。当前模型
+已把 `joint8` 设为 `joint7` 的反向 mimic，因此 RViz 中两指应对称运动。实测纸盒约为
+`110 × 74 × 140 mm`，74 mm 边平行 `base_link` X；全开使用 0.040 m，并保留 5 mm
+配置余量。
+
+SDK 行程不能直接当作指尖接触高度处的净间距。配置使用两点线性标定：实测
+`joint7=0.020/0.040 m` 时的净间距约为 `43/88 mm`，程序由此计算机械偏移和比例，
+用于判断真实接触间距。最大张开时反馈饱和在约 0.03472 m，因而只有 0.040 m 全开
+目标使用单独的 0.007 m 到位容差。抓取改为低力闭合模式：桥以驱动允许的最低力度
+`0.5` 和 `1%` 速度朝全闭目标持续输出，纸盒接触负责阻止继续闭合。这不是纯转矩
+控制，而是“闭合位置需求 + 力度上限”。程序必须从 `/joint_states` 确认夹爪确实向内
+运动、在 74 mm 盒宽附近停滞且连续反馈稳定；否则自动张爪、退回且绝不抬升。仅仅
+成功锁存闭合指令不算抓取成功。
 
 运动学验证还发现：在固定的 `y=-0.39 m` 和当前盒高处，TCP 严格竖直向下不可用。
 代码采用世界 Z 方向的垂直下降，同时让夹爪工具轴相对竖直向下倾斜 15°；抓取侧
@@ -38,13 +44,15 @@ PiPER 当前模型中 `joint7=0.035 m` 是单侧半行程，物理总开口约 7
 2. `pickup_surface_z`：纸盒所在桌面相对底座原点的高度。
 3. `box_size_x/y/z` 和空盒实际质量。
 4. `box_grasp_width`：两指之间需要跨越的盒体宽度；默认姿态闭合轴沿世界 X，因此
-   必须与 `box_size_x` 相符。当前 70 mm 纸盒启用 `flexible_carton_tight_fit`，并将
-   `minimum_insertion_clearance` 设为 0；普通物体必须恢复至少 5 mm 裕量。
-5. `grasp_x/y/z`：盒体中心附近、盒顶以下 10–50 mm 的 TCP 目标。当前盒高 0.14 m、
+   必须与 `box_size_x` 相符。当前 74 mm 纸盒使用 5 mm 配置插入裕量。
+5. `gripper_calibration_*`：在 `joint7=0.020 m` 和 `0.040 m` 时，测量预定接触高度
+   的实际两指净间距。只能在空载、无运动命令、人员不进入夹点的条件下使用固定量规
+   或非接触读数；不可手捏已使能夹爪。
+6. `grasp_x/y/z`：盒体中心附近、盒顶以下 10–50 mm 的 TCP 目标。当前盒高 0.14 m、
    桌面示例 `z=0`，因此配置为 `grasp_z=0.12 m`，即盒顶以下 20 mm。
-6. `grasp_roll/pitch/yaw`：已验证的 15° 近垂直姿态；两指沿世界 X 夹盒壁。
+7. `grasp_roll/pitch/yaw`：已验证的 15° 近垂直姿态；两指沿世界 X 夹盒壁。
    `place_roll/pitch/yaw` 是它绕世界 Z 轴旋转 90° 后的前方释放姿态。
-7. `place_x/place_y/place_surface_z`：前方无障碍释放区。默认盒中心为
+8. `place_x/place_y/place_surface_z`：前方无障碍释放区。默认盒中心为
    `(0.35, 0.00)`，必须清走照片中的水瓶、线缆和散件后重新测量。
 
 所有坐标单位为米、角度单位为弧度，且必须在 `base_link` 中测量。不要使用相机像素
@@ -58,7 +66,8 @@ PiPER 当前模型中 `joint7=0.035 m` 是单侧半行程，物理总开口约 7
 - `scripts/check_config.py`：无需启动 ROS 的尺寸、工作空间和派生航点检查器。
 - `launch/real_system.launch.py`：真机驱动、锁定的轨迹桥、MoveIt 和 RViz；不启动
   Gazebo 或虚拟硬件，也不会自动使能电机。
-- `launch/pick_cube_real.launch.py`：`preview`、`pick_test`、`full` 三阶段任务门禁。
+- `launch/pick_cube_real.launch.py`：`preview`、`grasp_test`、`pick_test`、`full`
+  四阶段任务门禁。
 - `test/test_assets.py`：离线安全不变量测试。
 
 完整阶段动作如下：
@@ -111,9 +120,10 @@ python3 /home/zyw/piper_pick_ws/src/pick_cube_real/scripts/check_config.py \
 - 所有航点在配置的 XYZ 工作空间内，水平半径不超过 0.58 m；
 - `place_x >= +0.15 m`；
 - 纸盒质量不超过本流程限定的 0.30 kg；
-- `box_grasp_width == box_size_x`，且该宽度加 `minimum_insertion_clearance` 后同时
-  不超过夹爪实测最大开口和 `2 * gripper_open_half_width` 实际指令开口；
-- 小于 3 mm 的插入裕量必须显式启用 `flexible_carton_tight_fit`；大于 70 mm 始终拒绝；
+- `box_grasp_width == box_size_x`，且该宽度加 `minimum_insertion_clearance` 后不超过
+  两点标定算出的实际全开净间距；
+- `joint7` 不超过 0.040 m，乘 2 后不超过 80 mm SDK 额定行程；
+- 小于 3 mm 的插入裕量必须显式启用 `flexible_carton_tight_fit`；
 - 紧配模式额外限制力度不超过 0.8、单侧压缩不超过 1.5 mm、速度不超过 2%，
   笛卡尔离散步长不超过 5 mm；
 - `grasp_z` 位于盒顶以下 10–50 mm，预抓取与抓取 X/Y 完全相同；
@@ -208,10 +218,39 @@ ROS2CLI_NO_DAEMON=1 ros2 service call \
 必须返回 `Trajectory execution armed`。方向错误、起点跳变、RViz 不一致或通信丢帧
 时立即停止，不得放入纸盒。
 
-## 9. 第一阶段：抓取、抬升、原位放回
+## 9. 夹爪净间距标定与无抬升抓取测试
 
-纸盒放到实测位置，70 mm 窄边沿世界 X，确保两指全开后能从上方贴着相对盒壁落下。
-先手动用断电且可靠支撑的夹爪/同宽量规验证没有大于 70 mm 的局部鼓包，再运行：
+当前配置已经写入非接触实测标定，但仍故意禁止抬升和完整搬运：
+
+```yaml
+gripper_gap_calibration_confirmed: true
+gripper_calibration_measured_gap_1: 0.043
+gripper_calibration_measured_gap_2: 0.088
+force_limited_grasp: true
+force_close_target_half_width: 0.0
+gripper_effort: 0.5
+grasp_test_completed: false
+pick_test_completed: false
+```
+
+重新运行 `check_config.py`。它会检查标定比例、偏移、全开余量和夹持目标是否都在
+`joint7` 范围内。随后只执行接触、不抬升的测试：
+
+```bash
+ROS2CLI_NO_DAEMON=1 ros2 launch pick_cube_real pick_cube_real.launch.py \
+  stage:=grasp_test confirmation:=MOVE_REAL_CARTON_GRASP_TEST \
+  config_file:=/home/zyw/piper_pick_ws/src/pick_cube_real/config/pick_cube_real.yaml
+```
+
+该阶段执行张爪、预抓取、下降、最低力度闭合和真实反馈验证；无论验证通过与否都在
+桌面高度释放并逆向退回，绝不抬升。只有终端出现
+`VERIFIED LOW-FORCE CARTON CONTACT`，且现场确认两指同时接触、纸板没有明显压溃后，
+才能设置 `grasp_test_completed: true`。
+
+## 10. 抓取、抬升、原位放回
+
+纸盒放到实测位置，74 mm 窄边沿世界 X，确保两指全开后能从上方越过相对盒壁。
+先确认 `grasp_test_completed: true`，再运行：
 
 ```bash
 ROS2CLI_NO_DAEMON=1 ros2 launch pick_cube_real pick_cube_real.launch.py \
@@ -219,16 +258,17 @@ ROS2CLI_NO_DAEMON=1 ros2 launch pick_cube_real pick_cube_real.launch.py \
   config_file:=/home/zyw/piper_pick_ws/src/pick_cube_real/config/pick_cube_real.yaml
 ```
 
-此阶段只执行：张爪、上方预抓取、世界 Z 垂直下降、0.5 N 低力夹壁、抬升、
+此阶段只执行：张爪、上方预抓取、世界 Z 垂直下降、0.5 低力度档夹壁、抬升、
 沿同一路径降低、
 原位张爪、逆向退到预抓取、`safe_park`。纸盒不会被搬到 +X 前方。
 
 通过标准：两指同时接触相对盒壁，纸板不明显压溃；纸盒抬升时稳定；垂直下降和
 退回无碰撞；终端
 输出 `SUCCESS`；`arm_status` 和 `err_code` 始终为零。至少连续通过 10 次后才执行
-完整阶段。夹持不稳时停止使用该纸盒或更换软质防滑指垫，不要直接增加夹爪力。
+完整阶段。完成验证后才把 `pick_test_completed` 设为 `true`。夹持不稳时停止使用该
+纸盒或更换软质防滑指垫，不要直接增加夹爪力。
 
-## 10. 完整抓取、前方释放与逆向回程
+## 11. 完整抓取、前方释放与逆向回程
 
 清空 +X 放置区，摆放软垫或接收纸板。确认 `place_x/place_y` 对应盒中心而不是 TCP。
 再次检查安全桥为 `ARMED`，然后运行：
@@ -247,7 +287,7 @@ ROS2CLI_NO_DAEMON=1 ros2 launch pick_cube_real pick_cube_real.launch.py \
 
 没有该消息、进程返回非零或机械臂未到 `safe_park` 时，不得开始下一轮。
 
-## 11. 夹住纸盒后任务失败
+## 12. 夹住纸盒后任务失败
 
 节点在夹紧后发生规划、跟踪或通信失败时，会故意保留桥内夹爪锁存，终端显示
 `GRIPPER HOLD REMAINS LATCHED`：
@@ -266,28 +306,22 @@ ROS2CLI_NO_DAEMON=1 ros2 service call \
 `joint7` 的计划后再执行。纸盒完全移走后才能恢复机械臂。危险异常运动使用物理急停，
 同时注意急停/断电可能导致机械臂或负载下落。
 
-## 12. 正常结束和下电
+## 13. 正常结束和下电
 
-机械臂必须空载并位于 `safe_park`。先锁定安全桥：
-
-```bash
-ROS2CLI_NO_DAEMON=1 ros2 service call \
-  /piper_real_trajectory_bridge/set_execution_enabled \
-  std_srvs/srv/SetBool "{data: false}"
-```
-
-若返回“gripper hold is active”，不要强行退出，按第 11 节先支撑并清除锁存。桥锁定后
-让出命令话题，再按仓库 `src/piper/SAFE_DISABLE.md` 的双确认流程安全失能：
+机械臂必须空载并位于低风险初始范围。只运行下面一条命令；程序会自动锁桥、让出
+命令话题、缓慢停车并调用失能服务。命令默认使用 `ROS_DOMAIN_ID=42`；若真机驱动已
+退出，会以 `auto_enable=false` 临时启动 `can0` 驱动，失能结束后自动关闭：
 
 ```bash
-ROS2CLI_NO_DAEMON=1 ros2 service call \
-  /piper_real_trajectory_bridge/yield_command_output \
-  std_srvs/srv/Trigger "{}"
+ROS2CLI_NO_DAEMON=1 ros2 launch piper safe_disable.launch.py \
+  confirmation:=DISABLE_REAL_PIPER
 ```
 
-失能完成后才关闭启动终端和 CAN。物理急停/电源隔离流程以设备厂商手册为准。
+若程序报告 `gripper hold is active`，不要绕过门禁，按第 12 节先支撑并清除锁存。
+终端出现 `DISABLED` 并正常退出后，才关闭启动终端和 CAN。物理急停/电源隔离流程
+以设备厂商手册为准。
 
-## 13. 常见故障
+## 14. 常见故障
 
 - `measurements_confirmed is false`：仍在使用示例数据；完成测量和离线检查。
 - `Bridge is not armed`：先检查真实反馈、错误码和电机使能，再显式解锁；不要绕过门禁。
@@ -295,8 +329,11 @@ ROS2CLI_NO_DAEMON=1 ros2 service call \
   不可达目标。
 - 笛卡尔 fraction 小于 98%：不会执行部分轨迹。检查当前状态是否与 RViz 一致、姿态
   是否存在奇异点、桌面/纸盒碰撞模型是否正确。
-- `carton ... exceeds gripper opening`：盒体实测宽度加配置裕量仍超限；不得扩大软件
-  开口。紧配模式也绝不允许实际宽度大于 70 mm。
+- `calibration ...`：两点读数顺序、单位或斜率不合理；不得用占位值解锁真机阶段。
+- `NO VERIFIED CARTON CONTACT`：真实反馈未满足“向内运动、盒宽附近停滞、连续稳定”
+  三项条件，程序已禁止抬升；检查盒体方向、对中和两指接触，不要用手辅助夹紧。
+- `carton ... exceeds ... calibrated clear gap`：盒宽加余量超过实测全开净间距；不得
+  通过删掉门禁或扩大 URDF 限位绕过。
 - 严格竖直姿态无法规划：这是位置、高度与腕部限位的组合结果；使用当前盒高已验证的
   15° 配置，或把盒子移近后重新标定，不能放宽关节限位。
 - 抬升后纸盒旋转：两指接触高度或夹持深度不一致；重新对中盒体，不要提高速度。

@@ -15,10 +15,20 @@ REQUIRED_NUMBERS = (
     "box_x", "box_y", "pickup_surface_z", "box_size_x", "box_size_y",
     "box_size_z", "box_mass_kg", "box_grasp_width",
     "physical_gripper_max_opening", "gripper_open_half_width",
+    "gripper_calibration_half_width_1",
+    "gripper_calibration_measured_gap_1",
+    "gripper_calibration_half_width_2",
+    "gripper_calibration_measured_gap_2",
     "minimum_insertion_clearance",
     "grasp_x", "grasp_y", "grasp_z",
     "grasp_roll", "grasp_pitch", "grasp_yaw", "grip_compression",
-    "gripper_effort",
+    "gripper_effort", "gripper_feedback_timeout",
+    "minimum_contact_stall_gap", "maximum_contact_gap_above_width",
+    "force_close_target_half_width",
+    "minimum_force_contact_stall_half_width",
+    "minimum_force_close_travel_half_width",
+    "maximum_contact_compression", "contact_settle_sample_seconds",
+    "maximum_contact_settle_motion",
     "approach_offset_x", "approach_offset_y", "approach_offset_z",
     "pick_lift_distance", "place_x", "place_y", "place_surface_z",
     "release_clearance", "transport_extra_clearance", "workspace_min_x",
@@ -77,6 +87,28 @@ def derived_waypoints(parameters: dict) -> dict[str, tuple[float, float, float]]
     }
 
 
+def gripper_calibration(parameters: dict) -> tuple[float, float]:
+    half_1 = float(parameters["gripper_calibration_half_width_1"])
+    gap_1 = float(parameters["gripper_calibration_measured_gap_1"])
+    half_2 = float(parameters["gripper_calibration_half_width_2"])
+    gap_2 = float(parameters["gripper_calibration_measured_gap_2"])
+    if not 0.0 <= half_1 < half_2 <= 0.040:
+        raise ValueError(
+            "gripper calibration half-widths must satisfy "
+            "0 <= point 1 < point 2 <= 0.040 m"
+        )
+    if not 0.0 <= gap_1 < gap_2 <= 0.120:
+        raise ValueError(
+            "gripper calibration gaps must be increasing and within [0, 0.120] m"
+        )
+    slope = (gap_2 - gap_1) / (half_2 - half_1)
+    if not 0.5 <= slope <= 4.0:
+        raise ValueError(
+            "gripper calibration slope is implausible; recheck metres vs millimetres"
+        )
+    return slope, gap_1 - slope * half_1
+
+
 def validate(parameters: dict) -> tuple[list[str], list[str], dict]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -110,16 +142,24 @@ def validate(parameters: dict) -> tuple[list[str], list[str], dict]:
         errors.append("minimum_insertion_clearance must be in [0, 0.005] m")
     if clearance < 0.003 and not tight_fit:
         errors.append("clearance below 3 mm requires flexible_carton_tight_fit: true")
-    if float(parameters["box_grasp_width"]) + clearance > float(
-        parameters["physical_gripper_max_opening"]
-    ):
-        errors.append("carton grasp width plus configured clearance exceeds gripper opening")
-    if not 0.0 < float(parameters["physical_gripper_max_opening"]) <= 0.070:
-        errors.append("physical_gripper_max_opening must be in (0, 0.070] m")
-    if float(parameters["box_grasp_width"]) + clearance > 2.0 * float(
-        parameters["gripper_open_half_width"]
-    ):
-        errors.append("carton grasp width plus configured clearance exceeds commanded opening")
+    rated_stroke = float(parameters["physical_gripper_max_opening"])
+    gripper_open = float(parameters["gripper_open_half_width"])
+    if not 0.0 < rated_stroke <= 0.080:
+        errors.append("physical_gripper_max_opening must be in (0, 0.080] m")
+    if not 0.0 < gripper_open <= 0.040:
+        errors.append("gripper_open_half_width must be in (0, 0.040] m")
+    if 2.0 * gripper_open > rated_stroke + 1.0e-9:
+        errors.append("requested model opening exceeds the vendor-rated SDK stroke")
+    try:
+        gap_slope, gap_offset = gripper_calibration(parameters)
+    except ValueError as exc:
+        errors.append(str(exc))
+        gap_slope, gap_offset = math.nan, math.nan
+    calibrated_open_gap = gap_offset + gap_slope * gripper_open
+    if float(parameters["box_grasp_width"]) + clearance > calibrated_open_gap:
+        errors.append(
+            "carton width plus clearance exceeds the calibrated clear open gap"
+        )
     if abs(
         float(parameters["box_grasp_width"])
         - float(parameters["box_size_x"])
@@ -129,8 +169,58 @@ def validate(parameters: dict) -> tuple[list[str], list[str], dict]:
         errors.append("grip_compression must be in [0.0005, 0.003] m")
     if not 0.5 <= float(parameters["gripper_effort"]) <= 3.0:
         errors.append("gripper_effort must be in [0.5, 3.0]")
-    if float(parameters["gripper_open_half_width"]) > 0.035:
-        errors.append("gripper_open_half_width must not exceed 0.035 m")
+    desired_hold_gap = (
+        float(parameters["box_grasp_width"])
+        - 2.0 * float(parameters["grip_compression"])
+    )
+    gripper_hold = (desired_hold_gap - gap_offset) / gap_slope
+    if not 0.0 <= gripper_hold < gripper_open:
+        errors.append(
+            "calibration maps the contact target outside the usable joint7 range"
+        )
+    force_limited_grasp = bool(parameters.get("force_limited_grasp", False))
+    force_close_target = float(parameters["force_close_target_half_width"])
+    if not 0.0 <= force_close_target < gripper_open:
+        errors.append(
+            "force_close_target_half_width must be in [0, gripper_open)"
+        )
+    if force_limited_grasp and force_close_target + 0.005 > gripper_hold:
+        errors.append(
+            "force close target must be at least 5 mm below the calibrated "
+            "nominal hold target"
+        )
+    if not 0.0 < float(parameters["gripper_feedback_timeout"]) <= 2.0:
+        errors.append("gripper_feedback_timeout must be in (0, 2] s")
+    if not 0.0002 <= float(parameters["minimum_contact_stall_gap"]) <= 0.003:
+        errors.append("minimum_contact_stall_gap must be in [0.2, 3] mm")
+    if not 0.002 <= float(
+        parameters["minimum_force_contact_stall_half_width"]
+    ) <= 0.020:
+        errors.append(
+            "minimum_force_contact_stall_half_width must be in [2, 20] mm"
+        )
+    if not 0.0002 <= float(
+        parameters["minimum_force_close_travel_half_width"]
+    ) <= 0.003:
+        errors.append(
+            "minimum_force_close_travel_half_width must be in [0.2, 3] mm"
+        )
+    if not 0.001 <= float(
+        parameters["maximum_contact_compression"]
+    ) <= 0.010:
+        errors.append("maximum_contact_compression must be in [1, 10] mm")
+    if not 0.0 <= float(
+        parameters["maximum_contact_gap_above_width"]
+    ) <= 0.005:
+        errors.append("maximum_contact_gap_above_width must be in [0, 5] mm")
+    if not 0.2 <= float(
+        parameters["contact_settle_sample_seconds"]
+    ) <= 2.0:
+        errors.append("contact_settle_sample_seconds must be in [0.2, 2] s")
+    if not 0.0001 <= float(
+        parameters["maximum_contact_settle_motion"]
+    ) <= 0.002:
+        errors.append("maximum_contact_settle_motion must be in [0.1, 2] mm")
     if not 0.0 < float(parameters["arm_velocity_scale"]) <= 0.03:
         errors.append("arm_velocity_scale must be in (0, 0.03]")
     if not 0.0 < float(parameters["arm_acceleration_scale"]) <= 0.005:
@@ -196,6 +286,15 @@ def validate(parameters: dict) -> tuple[list[str], list[str], dict]:
         errors.append("grasp_z must pinch the upper side walls 1-5 cm below carton top")
     if not bool(parameters.get("measurements_confirmed", False)):
         warnings.append("measurements_confirmed is false; physical launch remains blocked")
+    if not bool(parameters.get("gripper_gap_calibration_confirmed", False)):
+        warnings.append(
+            "gripper_gap_calibration_confirmed is false; replace the two "
+            "measured-gap placeholders before physical motion"
+        )
+    if not bool(parameters.get("grasp_test_completed", False)):
+        warnings.append("grasp_test_completed is false; lifting stages remain blocked")
+    if not bool(parameters.get("pick_test_completed", False)):
+        warnings.append("pick_test_completed is false; full transfer remains blocked")
     if clearance < 0.003:
         warnings.append(
             "flexible-carton tight-fit mode has less than 3 mm insertion clearance; "

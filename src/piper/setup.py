@@ -1,8 +1,8 @@
-from setuptools import find_packages, setup
-import glob
-import sys
 import os
+import sys
 from glob import glob
+
+from setuptools import find_packages, setup
 
 package_name = 'piper'
 
@@ -33,6 +33,12 @@ setup(
             'piper_safe_disable = piper.safe_disable_node:main',
             'piper_real_trajectory_bridge = '
             'piper.real_trajectory_bridge:main',
+            'piper_servo_safety_bridge = '
+            'piper.servo_safety_bridge:main',
+            'aruco_visual_follower = '
+            'piper.aruco_visual_follower:main',
+            'piper_camera_collision_model = '
+            'piper.camera_collision_model:main',
         ],
     },
 )

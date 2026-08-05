@@ -312,7 +312,7 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertEqual(mount_joint.get("type"), "fixed")
         self.assertEqual(
             mount_joint.find("parent").get("link"),
-            "base",
+            "base_link",
         )
         self.assertEqual(
             mount_joint.find("child").get("link"),
@@ -412,6 +412,8 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertIn('"GAZEBO_MODEL_PATH"', source)
         self.assertIn('"GAZEBO_MODEL_DATABASE_URI"', source)
         self.assertIn("os.path.dirname(go2_share)", source)
+        self.assertIn('os.path.join(demo_share, "models")', source)
+        self.assertIn('"/usr/share/gazebo-11/models"', source)
 
     def test_scene_and_pick_launches_use_the_same_mount_height(self):
         scene_height = _mount_height_constant(

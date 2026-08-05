@@ -4,34 +4,61 @@ pick_cube_real_node:
 
     # MOTION GATE: change to true only after every measured value below has
     # been checked in base_link and check_config.py reports PASS.
-    measurements_confirmed: false
+    measurements_confirmed: true
     stage: preview
     execute_motion: false
 
-    # The user supplied y=-0.39 m and measured a 110 x 70 x 140 mm carton.
-    # box_x and pickup_surface_z are still examples and must be measured.
+    # The user supplied y=-0.39 m and measured a 110 x 74 x 140 mm carton.
+    # The working x/z from the completed pick test are preserved; remeasure
+    # them whenever the arm, table, or carton fixture moves.
     box_x: 0.00
     box_y: -0.39
     pickup_surface_z: 0.00
-    # Rotate the carton so its measured 70 mm side is parallel to base_link X.
-    box_size_x: 0.07
+    # Rotate the carton so its measured 74 mm side is parallel to base_link X.
+    box_size_x: 0.074
     box_size_y: 0.11
     box_size_z: 0.14
-    box_mass_kg: 0.10
+    # Approximate empty-carton mass supplied by the user (tens of grams).
+    box_mass_kg: 0.05
 
-    # No-handle body grasp across the measured 70 mm flexible-carton side.
-    # This equals the modelled maximum opening, so there is no insertion margin.
-    # The special tight-fit mode is limited to an empty, undamaged cardboard box
-    # and must first be exercised with stage:=pick_test.
-    box_grasp_width: 0.070
-    physical_gripper_max_opening: 0.070
-    gripper_open_half_width: 0.035
-    minimum_insertion_clearance: 0.0
-    flexible_carton_tight_fit: true
-    # Desired reduction of EACH half-opening after contact (2 mm total here).
+    # The vendor-rated SDK stroke is 80 mm.  The actual clear gap at the finger
+    # contact height is calibrated separately below; it is not assumed equal to
+    # the SDK stroke.
+    box_grasp_width: 0.074
+    physical_gripper_max_opening: 0.080
+    gripper_open_half_width: 0.040
+    minimum_insertion_clearance: 0.005
+    flexible_carton_tight_fit: false
+
+    # Two-point mapping from commanded MoveIt joint7 (model half-width) to the
+    # measured clear gap at the intended finger contact height.  Non-contact
+    # measurements gave approximately 43 mm at 0.020 m and 88 mm at 0.040 m.
+    # The max-open feedback saturates near joint7=0.03472 even though the
+    # physical clear gap reaches 88 mm; the bridge therefore uses a dedicated
+    # max-open settle tolerance while keeping contact checks strict.
+    gripper_gap_calibration_confirmed: true
+    grasp_test_completed: false
+    pick_test_completed: false
+    gripper_calibration_half_width_1: 0.020
+    gripper_calibration_measured_gap_1: 0.043
+    gripper_calibration_half_width_2: 0.040
+    gripper_calibration_measured_gap_2: 0.088
+    # Low-force close-to-contact mode: the driver receives a fully-closed
+    # position demand but limits force to its minimum accepted value (0.5).
+    # Contact must be observed near the measured carton width before any lift.
+    force_limited_grasp: true
+    force_close_target_half_width: 0.0
     grip_compression: 0.001
     gripper_effort: 0.5
     grasp_wait_seconds: 2.0
+    gripper_feedback_timeout: 0.5
+    minimum_contact_stall_gap: 0.0005
+    minimum_force_contact_stall_half_width: 0.005
+    minimum_force_close_travel_half_width: 0.0005
+    maximum_contact_compression: 0.006
+    maximum_contact_gap_above_width: 0.002
+    contact_settle_sample_seconds: 0.5
+    maximum_contact_settle_motion: 0.0005
 
     # No-handle upper-wall pinch. For the measured 140 mm height, this verified
     # low pose uses a tool axis 15 deg from vertical. The descent remains in

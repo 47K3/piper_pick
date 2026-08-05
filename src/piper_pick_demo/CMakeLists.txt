@@ -30,6 +30,11 @@ add_executable(
   src/pick_by_xyz.cpp
 )
 
+add_executable(
+  aruco_plan_validator
+  src/aruco_plan_validator.cpp
+)
+
 add_library(
   stable_grasp_plugin SHARED
   src/stable_grasp_plugin.cpp
@@ -66,8 +71,18 @@ ament_target_dependencies(
   tf2_geometry_msgs
 )
 
+ament_target_dependencies(
+  aruco_plan_validator
+  rclcpp
+  std_msgs
+  geometry_msgs
+  moveit_ros_planning_interface
+)
+
 install(
-  TARGETS pick_by_xyz
+  TARGETS
+    pick_by_xyz
+    aruco_plan_validator
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -84,13 +99,37 @@ install(
   OPTIONAL
 )
 
+# Reuse aruco_ros's tested marker image in the Gazebo model resource tree.
+# The SDF remains the existing dynamic takeaway-bag model; only its visual
+# surface receives this texture.
 install(
-  FILES REAL_HARDWARE.md REAL_HARDWARE_ZH.md
+  FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../aruco_ros/aruco_ros/etc/marker582_5cm_margin_2cm.jpg
+  DESTINATION
+    share/${PROJECT_NAME}/models/aruco_marker_582/materials/textures
+)
+
+install(
+  FILES
+    REAL_HARDWARE.md
+    REAL_HARDWARE_ZH.md
+    GO2W_TAKEAWAY_INTEGRATION_ZH.md
+    HANDLE_PICK_PIPELINE_ZH.md
+    ARUCO_PLAN_SIM_ZH.md
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../D435_ARUCO_HANDLE_PICK_ZH.md
   DESTINATION share/${PROJECT_NAME}
 )
 
 install(
-  PROGRAMS scripts/reset_takeaway_bag.sh
+  PROGRAMS
+    scripts/reset_takeaway_bag.sh
+    scripts/aruco_bag_pose_node.py
+    scripts/aruco_handle_pose_node.py
+    scripts/takeaway_pick_input_node.py
+    scripts/go2w_takeaway_gateway.py
+    scripts/sim_aruco_marker_spawner.py
+    scripts/sim_takeaway_bag_marker_spawner.py
+    scripts/sim_aruco_validation_monitor.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -103,6 +142,18 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_real_hardware_assets
     test/test_real_hardware_assets.py
+  )
+  ament_add_pytest_test(
+    test_aruco_follow_assets
+    test/test_aruco_follow_assets.py
+  )
+  ament_add_pytest_test(
+    test_takeaway_perception_pipeline
+    test/test_takeaway_perception_pipeline.py
+  )
+  ament_add_pytest_test(
+    test_aruco_plan_sim_assets
+    test/test_aruco_plan_sim_assets.py
   )
 endif()
 

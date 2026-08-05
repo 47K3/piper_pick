@@ -1,5 +1,18 @@
 # Piper takeaway-bag handle pick on a Go2 platform
 
+For the D435 fiducial-to-MoveIt pipeline and the standard ROS 2 interface for
+`unitree_go2w_agent_sdk`, see `GO2W_TAKEAWAY_INTEGRATION_ZH.md`.
+
+For the body-marker -> handle-centre -> existing Go2 pick/place experiment,
+including the measured simulation result, see `HANDLE_PICK_PIPELINE_ZH.md`.
+
+For the complete branch-level dependency, build, simulation, hardware and
+cross-repository procedure, see
+[`D435_ARUCO_HANDLE_PICK_ZH.md`](../../D435_ARUCO_HANDLE_PICK_ZH.md).
+
+For the Gazebo D435 image -> ArUco 582 pose -> MoveIt plan-only experiment,
+see [ARUCO_PLAN_SIM_ZH.md](ARUCO_PLAN_SIM_ZH.md).
+
 This task replaces the cube target with a simulated takeaway bag. The active
 bag body is 20 x 10 x 10 cm, the total model mass is 300 g, and a segmented
 arch handle provides a horizontal grasp surface. The body uses ODE friction

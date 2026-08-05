@@ -1,0 +1,45 @@
+# Conservative MoveIt Servo configuration for the physical PiPER arm.
+# Loaded under the "moveit_servo" namespace by piper_aruco_follow.launch.py.
+
+use_gazebo: false
+
+command_in_type: speed_units
+scale:
+  linear: 0.01
+  rotational: 0.05
+  joint: 0.05
+
+publish_period: 0.02
+low_latency_mode: false
+command_out_type: trajectory_msgs/JointTrajectory
+publish_joint_positions: true
+publish_joint_velocities: false
+publish_joint_accelerations: false
+smoothing_filter_plugin_name: online_signal_smoothing::ButterworthFilterPlugin
+
+# move_group remains the primary planning-scene source in the real stack.
+is_primary_planning_scene_monitor: false
+
+move_group_name: arm
+planning_frame: base_link
+ee_frame_name: tcp_link
+robot_link_command_frame: tcp_link
+
+incoming_command_timeout: 0.10
+num_outgoing_halt_msgs_to_publish: 8
+
+lower_singularity_threshold: 17.0
+hard_stop_singularity_threshold: 30.0
+joint_limit_margin: 0.12
+leaving_singularity_threshold_multiplier: 2.0
+
+cartesian_command_in_topic: /servo_node/delta_twist_cmds
+joint_command_in_topic: /servo_node/delta_joint_cmds
+joint_topic: /joint_states
+status_topic: /servo_node/status
+command_out_topic: /piper_servo/joint_trajectory
+
+check_collisions: true
+collision_check_rate: 20.0
+self_collision_proximity_threshold: 0.02
+scene_collision_proximity_threshold: 0.04

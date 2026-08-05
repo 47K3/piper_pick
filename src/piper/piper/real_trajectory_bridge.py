@@ -112,6 +112,25 @@ def positions_within_limits(
     return True
 
 
+def gripper_settle_tolerance(
+    target: float,
+    nominal_tolerance: float,
+    max_open_tolerance: float,
+) -> float:
+    """Use calibrated saturation tolerance for near-max-open plans.
+
+    MoveIt may finish a named ``open`` plan slightly below the exact joint
+    limit.  The final point observed on the real system was 0.039916 m for a
+    0.040000 m target.  A narrow 1 mm command band recognizes that plan while
+    leaving the 0.0329 m carton-hold target on the strict nominal tolerance.
+    """
+    maximum = JOINT_LIMITS[MODEL_GRIPPER][1]
+    max_open_command_band = min(0.001, float(nominal_tolerance))
+    if float(target) >= maximum - max_open_command_band - 1.0e-9:
+        return float(max_open_tolerance)
+    return float(nominal_tolerance)
+
+
 class RealTrajectoryBridge(Node):
     """Expose MoveIt trajectory actions while enforcing physical safeguards."""
 
@@ -127,6 +146,7 @@ class RealTrajectoryBridge(Node):
         self.declare_parameter('max_tracking_error', 0.20)
         self.declare_parameter('goal_tolerance', 0.03)
         self.declare_parameter('gripper_goal_tolerance', 0.004)
+        self.declare_parameter('gripper_max_open_goal_tolerance', 0.007)
         self.declare_parameter('goal_time_tolerance', 5.0)
         self.declare_parameter('max_planned_joint_speed', 0.35)
         self.declare_parameter('max_planned_gripper_speed', 0.04)
@@ -134,6 +154,7 @@ class RealTrajectoryBridge(Node):
         self.declare_parameter('max_gripper_command_step', 0.001)
         self.declare_parameter('arm_speed_percent', 5.0)
         self.declare_parameter('gripper_speed_percent', 3.0)
+        self.declare_parameter('gripper_hold_speed_percent', 1.0)
         self.declare_parameter('gripper_val_mutiple', 2)
         self.declare_parameter('default_gripper_effort', 1.0)
         self.declare_parameter('max_gripper_effort', 3.0)
@@ -150,6 +171,9 @@ class RealTrajectoryBridge(Node):
         self.goal_tolerance = self._positive_float('goal_tolerance')
         self.gripper_goal_tolerance = self._positive_float(
             'gripper_goal_tolerance'
+        )
+        self.gripper_max_open_goal_tolerance = self._positive_float(
+            'gripper_max_open_goal_tolerance'
         )
         self.goal_time_tolerance = self._positive_float(
             'goal_time_tolerance'
@@ -170,6 +194,9 @@ class RealTrajectoryBridge(Node):
         self.gripper_speed_percent = self._bounded_float(
             'gripper_speed_percent', 1.0, 100.0
         )
+        self.gripper_hold_speed_percent = self._bounded_float(
+            'gripper_hold_speed_percent', 1.0, 100.0
+        )
         self.gripper_val_mutiple = self._int_parameter(
             'gripper_val_mutiple'
         )
@@ -181,6 +208,11 @@ class RealTrajectoryBridge(Node):
         )
         if self.gripper_val_mutiple < 1:
             raise ValueError('gripper_val_mutiple must be at least 1.')
+        if self.gripper_max_open_goal_tolerance < self.gripper_goal_tolerance:
+            raise ValueError(
+                'gripper_max_open_goal_tolerance must be at least '
+                'gripper_goal_tolerance.'
+            )
 
         self._state_lock = threading.RLock()
         self._execution_enabled = False
@@ -367,7 +399,10 @@ class RealTrajectoryBridge(Node):
         should_lock = False
         with self._state_lock:
             self._arm_status = message
-            if self._execution_enabled and not self._arm_status_normal_locked():
+            if (
+                self._execution_enabled
+                and not self._arm_status_normal_locked()
+            ):
                 self._execution_enabled = False
                 self._latched_state = 'LOCKED_ARM_FAULT'
                 should_lock = True
@@ -533,7 +568,7 @@ class RealTrajectoryBridge(Node):
             arm,
             position,
             effort,
-            self.gripper_speed_percent,
+            self.gripper_hold_speed_percent,
         )
 
     def _arm_goal_callback(self, request) -> GoalResponse:
@@ -563,9 +598,13 @@ class RealTrajectoryBridge(Node):
             if valid:
                 self._active_group = group
         if not valid:
-            self.get_logger().error('Rejected %s goal: %s', group, reason)
+            self.get_logger().error(
+                f'Rejected {group} goal: {reason}'
+            )
             return GoalResponse.REJECT
-        self.get_logger().warning('Accepted physical %s trajectory.', group)
+        self.get_logger().warning(
+            f'Accepted physical {group} trajectory.'
+        )
         return GoalResponse.ACCEPT
 
     def _validate_trajectory(self, trajectory, expected_names, group):
@@ -582,7 +621,10 @@ class RealTrajectoryBridge(Node):
         for point in trajectory.points:
             if len(point.positions) != len(names):
                 return False, 'A trajectory point has incomplete positions.'
-            ordered = [point.positions[index_by_name[name]] for name in expected_names]
+            ordered = [
+                point.positions[index_by_name[name]]
+                for name in expected_names
+            ]
             if not positions_within_limits(expected_names, ordered):
                 return False, 'A trajectory point violates joint limits.'
             point_time = duration_seconds(point.time_from_start)
@@ -590,7 +632,9 @@ class RealTrajectoryBridge(Node):
                 return False, 'time_from_start must increase strictly.'
             if previous_positions is not None:
                 delta_time = point_time - previous_time
-                required_speed = max_abs_error(ordered, previous_positions) / delta_time
+                required_speed = (
+                    max_abs_error(ordered, previous_positions) / delta_time
+                )
                 speed_limit = (
                     self.max_planned_joint_speed
                     if group == 'arm'
@@ -659,7 +703,9 @@ class RealTrajectoryBridge(Node):
                     self._publish_current_hold()
                     goal_handle.canceled()
                     result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
-                    result.error_string = 'Canceled and current-pose hold sent.'
+                    result.error_string = (
+                        'Canceled and current-pose hold sent.'
+                    )
                     return result
                 with self._state_lock:
                     if not self._can_execute_locked():
@@ -728,16 +774,28 @@ class RealTrajectoryBridge(Node):
 
             goal = points[-1][1]
             settle_deadline = time.monotonic() + self.goal_time_tolerance
-            tolerance = (
-                self.goal_tolerance
-                if group == 'arm'
-                else self.gripper_goal_tolerance
-            )
+            tolerance = self.goal_tolerance
+            if group == 'gripper':
+                tolerance = gripper_settle_tolerance(
+                    goal[0],
+                    self.gripper_goal_tolerance,
+                    self.gripper_max_open_goal_tolerance,
+                )
             while rclpy.ok() and time.monotonic() < settle_deadline:
+                if goal_handle.is_cancel_requested:
+                    self._publish_current_hold()
+                    goal_handle.canceled()
+                    result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
+                    result.error_string = (
+                        'Canceled while settling; current-pose hold sent.'
+                    )
+                    return result
                 with self._state_lock:
                     if not self._can_execute_locked():
                         return self._abort_result(
-                            goal_handle, result, 'Bridge locked while settling.'
+                            goal_handle,
+                            result,
+                            'Bridge locked while settling.',
                         )
                     actual = (
                         list(self._arm_positions)
@@ -843,7 +901,9 @@ class RealTrajectoryBridge(Node):
         if not positions_within_limits(
             [MODEL_GRIPPER], [gripper_position]
         ):
-            self.get_logger().error('Internal gripper command violated limits.')
+            self.get_logger().error(
+                'Internal gripper command violated limits.'
+            )
             return
         message = JointState()
         message.header.stamp = self.get_clock().now().to_msg()
@@ -918,6 +978,9 @@ class RealTrajectoryBridge(Node):
                 'arm_status_normal': self._arm_status_normal_locked(),
                 'active_group': self._active_group,
                 'gripper_hold_enabled': self._gripper_hold_enabled,
+                'gripper_feedback_model_position': self._gripper_position,
+                'gripper_hold_model_position': self._gripper_hold_position,
+                'gripper_val_mutiple': self.gripper_val_mutiple,
                 'detail': detail,
             }
         message = String()

@@ -19,6 +19,7 @@
 #include <controller_manager_msgs/srv/switch_controller.hpp>
 
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 
@@ -31,6 +32,7 @@
 #include <shape_msgs/msg/solid_primitive.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Vector3.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
@@ -59,6 +61,146 @@ struct CylinderObstacle
     double radius;
     double height;
 };
+
+struct PerceptionBagTarget
+{
+    double x;
+    double y;
+    double z;
+    double yaw;
+};
+
+static std::optional<PerceptionBagTarget> waitForPerceptionBagTarget(
+    const rclcpp::Node::SharedPtr& node,
+    const std::string& topic,
+    const std::string& expected_frame,
+    double timeout_seconds,
+    double max_age_seconds)
+{
+    std::optional<geometry_msgs::msg::PoseStamped> latest;
+    const auto quality_of_service =
+        rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
+    const auto subscription =
+        node->create_subscription<geometry_msgs::msg::PoseStamped>(
+            topic,
+            quality_of_service,
+            [&latest](const geometry_msgs::msg::PoseStamped& message)
+            {
+                latest = message;
+            });
+    (void)subscription;
+
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::duration<double>(timeout_seconds);
+    std::string last_rejection = "No pose received.";
+
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline)
+    {
+        executor.spin_some();
+        if (!latest)
+        {
+            std::this_thread::sleep_for(10ms);
+            continue;
+        }
+
+        const auto message = *latest;
+        latest.reset();
+        std::string frame = message.header.frame_id;
+        if (!frame.empty() && frame.front() == '/')
+        {
+            frame.erase(frame.begin());
+        }
+        std::string normalized_expected = expected_frame;
+        if (!normalized_expected.empty() &&
+            normalized_expected.front() == '/')
+        {
+            normalized_expected.erase(normalized_expected.begin());
+        }
+        if (frame != normalized_expected)
+        {
+            last_rejection =
+                "Expected frame '" + normalized_expected +
+                "', received '" + frame + "'.";
+            continue;
+        }
+
+        const auto& pose = message.pose;
+        const std::vector<double> values{
+            pose.position.x,
+            pose.position.y,
+            pose.position.z,
+            pose.orientation.x,
+            pose.orientation.y,
+            pose.orientation.z,
+            pose.orientation.w
+        };
+        if (!std::all_of(
+                values.begin(), values.end(),
+                [](double value) { return std::isfinite(value); }))
+        {
+            last_rejection = "Pose contains a non-finite value.";
+            continue;
+        }
+
+        const rclcpp::Time stamp(message.header.stamp);
+        if (stamp.nanoseconds() == 0)
+        {
+            last_rejection = "Pose timestamp is zero.";
+            continue;
+        }
+        const double age = (node->now() - stamp).seconds();
+        if (age < -0.10 || age > max_age_seconds)
+        {
+            last_rejection =
+                "Pose age " + std::to_string(age) +
+                " seconds is outside the accepted range.";
+            continue;
+        }
+
+        tf2::Quaternion quaternion;
+        tf2::fromMsg(pose.orientation, quaternion);
+        if (quaternion.length2() < 1.0e-12)
+        {
+            last_rejection = "Pose quaternion has zero norm.";
+            continue;
+        }
+        quaternion.normalize();
+        double roll = 0.0;
+        double pitch = 0.0;
+        double yaw = 0.0;
+        tf2::Matrix3x3(quaternion).getRPY(roll, pitch, yaw);
+
+        executor.remove_node(node);
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Accepted perception target from %s: "
+            "base_link=(%.4f, %.4f, %.4f, yaw=%.4f), age=%.3f s.",
+            topic.c_str(),
+            pose.position.x,
+            pose.position.y,
+            pose.position.z,
+            yaw,
+            age);
+        return PerceptionBagTarget{
+            pose.position.x,
+            pose.position.y,
+            pose.position.z,
+            yaw
+        };
+    }
+
+    executor.remove_node(node);
+    RCLCPP_ERROR(
+        node->get_logger(),
+        "No valid perception bag target arrived on %s within %.2f s: %s",
+        topic.c_str(),
+        timeout_seconds,
+        last_rejection.c_str());
+    return std::nullopt;
+}
 
 static moveit_msgs::msg::CollisionObject makeBoxObstacle(
     const std::string& frame_id,
@@ -144,7 +286,8 @@ static bool applyMountedSceneCollisionGeometry(
 
 static bool planAndExecuteNamedTarget(
     MoveGroupInterface& group,
-    const std::string& target_name)
+    const std::string& target_name,
+    const std::map<std::string, double>& joint_offsets = {})
 {
     group.stop();
     group.clearPoseTargets();
@@ -164,8 +307,41 @@ static bool planAndExecuteNamedTarget(
         group.getCurrentJointValues();
     const auto joint_names =
         group.getJointNames();
-    const auto target_values =
+    auto target_values =
         group.getNamedTargetValues(target_name);
+
+    for (const auto& [joint_name, offset] : joint_offsets)
+    {
+        const auto target = target_values.find(joint_name);
+        if (target == target_values.end())
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Named target '%s' has no joint '%s' for offset %.4f rad.",
+                target_name.c_str(),
+                joint_name.c_str(),
+                offset);
+            return false;
+        }
+        target->second += offset;
+        RCLCPP_INFO(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Named target '%s': %s offset=%+.4f rad, target=%.6f rad.",
+            target_name.c_str(),
+            joint_name.c_str(),
+            offset,
+            target->second);
+    }
+
+    if (!joint_offsets.empty() &&
+        !group.setJointValueTarget(target_values))
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Adjusted named target '%s' violates the arm joint bounds.",
+            target_name.c_str());
+        return false;
+    }
 
     bool already_at_target =
         current_values.size() == joint_names.size();
@@ -999,6 +1175,16 @@ int main(int argc, char** argv)
             "pregrasp_named_target",
             "takeaway_bag_pregrasp");
 
+    const double pregrasp_joint2_offset =
+        node->declare_parameter<double>(
+            "pregrasp_joint2_offset",
+            0.0);
+
+    const double pregrasp_joint5_offset =
+        node->declare_parameter<double>(
+            "pregrasp_joint5_offset",
+            0.0);
+
     const bool return_to_zero_before_pick =
         node->declare_parameter<bool>(
             "return_to_zero_before_pick",
@@ -1009,22 +1195,57 @@ int main(int argc, char** argv)
             "zero_named_target",
             "zero");
 
-    const double bag_x =
+    const bool use_perception_pose =
+        node->declare_parameter<bool>(
+            "use_perception_pose",
+            false);
+
+    const std::string perception_pose_semantics =
+        node->declare_parameter<std::string>(
+            "perception_pose_semantics",
+            "bag_origin");
+
+    const std::string bag_pose_topic =
+        node->declare_parameter<std::string>(
+            "bag_pose_topic",
+            "/takeaway_pick/target_pose");
+
+    const std::string bag_pose_frame =
+        node->declare_parameter<std::string>(
+            "bag_pose_frame",
+            "base_link");
+
+    const double bag_pose_timeout =
+        node->declare_parameter<double>(
+            "bag_pose_timeout",
+            10.0);
+
+    const double bag_pose_max_age =
+        node->declare_parameter<double>(
+            "bag_pose_max_age",
+            2.0);
+
+    const double perception_lift_height =
+        node->declare_parameter<double>(
+            "perception_lift_height",
+            0.05);
+
+    double bag_x =
         node->declare_parameter<double>(
             "bag_x",
             0.47);
 
-    const double bag_y =
+    double bag_y =
         node->declare_parameter<double>(
             "bag_y",
             0.0);
 
-    const double bag_ground_z =
+    double bag_ground_z =
         node->declare_parameter<double>(
             "bag_ground_z",
             0.0);
 
-    const double bag_yaw =
+    double bag_yaw =
         node->declare_parameter<double>(
             "bag_yaw",
             1.57079632679);
@@ -1165,7 +1386,7 @@ int main(int argc, char** argv)
      * 抓稳后把袋底提升到固定的 base_link Z。仿真 launch 会把用户配置的
      * 世界坐标目标高度换算到此坐标系，从而避免平台越高、抬升终点也越高。
      */
-    const double lift_target_bag_ground_z =
+    double lift_target_bag_ground_z =
         node->declare_parameter<double>(
             "lift_target_bag_ground_z",
             0.12);
@@ -1358,6 +1579,73 @@ int main(int argc, char** argv)
             "attach_moveit_object",
             false);
 
+    if (use_perception_pose)
+    {
+        if (bag_pose_topic.empty() || bag_pose_frame.empty() ||
+            (perception_pose_semantics != "bag_origin" &&
+             perception_pose_semantics != "handle_center") ||
+            !std::isfinite(bag_pose_timeout) || bag_pose_timeout <= 0.0 ||
+            !std::isfinite(bag_pose_max_age) || bag_pose_max_age <= 0.0 ||
+            !std::isfinite(perception_lift_height) ||
+            perception_lift_height < 0.01 ||
+            perception_lift_height > 0.20)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Perception target parameters are invalid.");
+            rclcpp::shutdown();
+            return 1;
+        }
+
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Waiting for a supervised bag target on %s. Receiving a pose "
+            "does not bypass MoveIt planning or the physical trajectory "
+            "bridge.",
+            bag_pose_topic.c_str());
+        const auto perception_target = waitForPerceptionBagTarget(
+            node,
+            bag_pose_topic,
+            bag_pose_frame,
+            bag_pose_timeout,
+            bag_pose_max_age);
+        if (!perception_target)
+        {
+            rclcpp::shutdown();
+            return 1;
+        }
+        if (perception_pose_semantics == "handle_center")
+        {
+            const double model_handle_height =
+                bag_height +
+                handle_diameter / 2.0 -
+                handle_mount_overlap +
+                handle_outer_width / 2.0;
+            bag_x = perception_target->x - grasp_offset_x;
+            bag_y = perception_target->y - grasp_offset_y;
+            bag_ground_z =
+                perception_target->z -
+                model_handle_height -
+                grasp_offset_z;
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Using direct handle-centre target; derived bag origin "
+                "for geometry=(%.4f, %.4f, %.4f).",
+                bag_x,
+                bag_y,
+                bag_ground_z);
+        }
+        else
+        {
+            bag_x = perception_target->x;
+            bag_y = perception_target->y;
+            bag_ground_z = perception_target->z;
+        }
+        bag_yaw = perception_target->yaw;
+        lift_target_bag_ground_z =
+            bag_ground_z + perception_lift_height;
+    }
+
     const auto valid_joint_target =
         [](const std::vector<double>& values)
         {
@@ -1371,7 +1659,18 @@ int main(int argc, char** argv)
                     });
         };
 
-    if (bag_length <= 0.0 || bag_depth <= 0.0 || bag_height <= 0.0 ||
+    if (!std::isfinite(pregrasp_joint2_offset) ||
+        !std::isfinite(pregrasp_joint5_offset) ||
+        std::abs(pregrasp_joint2_offset) > 0.20 ||
+        std::abs(pregrasp_joint5_offset) > 0.20 ||
+        std::abs(pregrasp_joint2_offset + pregrasp_joint5_offset) > 0.02 ||
+        !std::isfinite(bag_x) || !std::isfinite(bag_y) ||
+        !std::isfinite(bag_ground_z) || !std::isfinite(bag_yaw) ||
+        bag_x < workspace_min_x || bag_x > workspace_max_x ||
+        bag_y < workspace_min_y || bag_y > workspace_max_y ||
+        bag_ground_z < workspace_min_z ||
+        bag_ground_z > workspace_max_z ||
+        bag_length <= 0.0 || bag_depth <= 0.0 || bag_height <= 0.0 ||
         handle_outer_width <= 0.0 || handle_diameter <= 0.0 ||
         handle_mount_overlap < 0.0 ||
         handle_mount_overlap >= handle_diameter / 2.0 ||
@@ -1425,8 +1724,9 @@ int main(int argc, char** argv)
     {
         RCLCPP_ERROR(
             node->get_logger(),
-            "Bag, workspace, and mounted-scene geometry parameters "
-            "must define positive dimensions and ordered bounds.");
+            "Pregrasp offsets, bag, workspace, and mounted-scene geometry "
+            "parameters are invalid. Pregrasp joint2/joint5 offsets must be "
+            "finite, within +/-0.20 rad, and approximately opposite.");
         rclcpp::shutdown();
         return 1;
     }
@@ -1572,9 +1872,15 @@ int main(int argc, char** argv)
         "1. Moving arm to named target '%s'",
         pregrasp_named_target.c_str());
 
+    const std::map<std::string, double> pregrasp_joint_offsets{
+        {"joint2", pregrasp_joint2_offset},
+        {"joint5", pregrasp_joint5_offset}
+    };
+
     if (!planAndExecuteNamedTarget(
             arm,
-            pregrasp_named_target))
+            pregrasp_named_target,
+            pregrasp_joint_offsets))
     {
         return finish(1);
     }

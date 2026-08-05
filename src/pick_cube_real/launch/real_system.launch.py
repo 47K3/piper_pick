@@ -42,6 +42,20 @@ def _reject_second_driver(_context):
     return [LogInfo(msg="Preflight PASS: no other PiPER driver process found.")]
 
 
+def _validate_gripper_multiplier(context):
+    value = LaunchConfiguration("gripper_val_mutiple").perform(context)
+    try:
+        multiplier = int(value)
+    except ValueError as exc:
+        raise RuntimeError("gripper_val_mutiple must be the integer 2") from exc
+    if multiplier != 2:
+        raise RuntimeError(
+            "This real-carton model and its gap calibration require "
+            "gripper_val_mutiple:=2"
+        )
+    return [LogInfo(msg="Preflight PASS: gripper command multiplier is 2.")]
+
+
 def _moveit_source(package_share, filename):
     return PythonLaunchDescriptionSource(
         os.path.join(package_share, "launch", filename)
@@ -84,11 +98,13 @@ def generate_launch_description():
             "feedback_timeout": 0.25,
             "max_start_error": 0.03,
             "max_tracking_error": 0.20,
+            "gripper_max_open_goal_tolerance": 0.007,
             "max_planned_joint_speed": 0.35,
             "max_command_step": 0.007,
             "max_gripper_command_step": 0.001,
             "arm_speed_percent": 5.0,
             "gripper_speed_percent": 3.0,
+            "gripper_hold_speed_percent": 1.0,
             "default_gripper_effort": 0.8,
             "max_gripper_effort": 3.0,
         }],
@@ -113,6 +129,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_rviz", default_value="true"),
         DeclareLaunchArgument("gripper_val_mutiple", default_value="2"),
         OpaqueFunction(function=_reject_second_driver),
+        OpaqueFunction(function=_validate_gripper_multiplier),
         LogInfo(msg=(
             "REAL PiPER: auto-enable is OFF; trajectory bridge starts LOCKED; "
             "no Gazebo or mock ros2_control hardware is launched."

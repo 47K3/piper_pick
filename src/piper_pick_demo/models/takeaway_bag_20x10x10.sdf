@@ -41,6 +41,30 @@
         </material>
       </visual>
 
+      <!--
+        A 5 cm ArUco 582 marker is attached to the camera-facing body wall.
+        The 7 cm plane includes the printed 1 cm white margin.  Its black
+        marker remains inside the 10 cm-high bag body (Z=0.05..0.10 m).
+        With the default bag yaw=pi/2, local +Y faces the wrist camera.
+      -->
+      <visual name="body_marker_582_visual">
+        <cast_shadows>false</cast_shadows>
+        <pose>0 0.0505 0.075 -1.57079632679 0 0</pose>
+        <geometry>
+          <plane>
+            <normal>0 0 1</normal>
+            <size>0.070 0.070</size>
+          </plane>
+        </geometry>
+        <material>
+          <script>
+            <uri>model://aruco_marker_582/materials/scripts</uri>
+            <uri>model://aruco_marker_582/materials/textures</uri>
+            <name>Aruco/Marker582</name>
+          </script>
+        </material>
+      </visual>
+
       <collision name="bag_collision">
         <!--
           The rigid collision core is inset by 1 cm on every side. Its upper

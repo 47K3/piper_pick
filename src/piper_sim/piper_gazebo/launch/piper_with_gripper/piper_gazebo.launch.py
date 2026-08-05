@@ -5,6 +5,7 @@ from launch.actions import (
     ExecuteProcess,
     RegisterEventHandler,
 )
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
@@ -30,14 +31,23 @@ def generate_launch_description():
     robot_y = LaunchConfiguration("robot_y")
     robot_z = LaunchConfiguration("robot_z")
     robot_yaw = LaunchConfiguration("robot_yaw")
+    use_gui = LaunchConfiguration("use_gui")
 
     pkg_share = FindPackageShare(package=package_name).find(package_name) 
     urdf_model_path = os.path.join(pkg_share, f'urdf/{urdf_name}')
 
-    # Start Gazebo server
-    start_gazebo_cmd =  ExecuteProcess(
+    # Start Gazebo Classic with or without the graphical client.  The
+    # headless path is used by repeatable perception/planning experiments.
+    start_gazebo_cmd = ExecuteProcess(
         cmd=['gazebo', '--verbose','-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
-        output='screen')
+        output='screen',
+        condition=IfCondition(use_gui),
+    )
+    start_gazebo_headless_cmd = ExecuteProcess(
+        cmd=['gzserver', '--verbose', '-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
+        output='screen',
+        condition=UnlessCondition(use_gui),
+    )
     
     gripper_effort_spawner = Node(
     package="controller_manager",
@@ -138,10 +148,12 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("robot_y", default_value="0.0"))
     ld.add_action(DeclareLaunchArgument("robot_z", default_value="0.0"))
     ld.add_action(DeclareLaunchArgument("robot_yaw", default_value="0.0"))
+    ld.add_action(DeclareLaunchArgument("use_gui", default_value="true"))
     ld.add_action(close_evt1)
     ld.add_action(close_evt2)
     ld.add_action(node_gripper_mirror_controller)
     ld.add_action(start_gazebo_cmd)
+    ld.add_action(start_gazebo_headless_cmd)
     ld.add_action(node_robot_state_publisher)
     ld.add_action(spawn_entity_cmd)
     ld.add_action(gripper_effort_spawner)

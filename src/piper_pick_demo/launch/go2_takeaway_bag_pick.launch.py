@@ -3,6 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -19,6 +20,9 @@ PLACE_Y = DROP_PLATFORM_Y
 
 def generate_launch_description():
     demo_share = get_package_share_directory("piper_pick_demo")
+    perception_config = os.path.join(
+        demo_share, "config", "takeaway_perception_go2_sim.yaml"
+    )
 
     forwarded_arguments = {
         "support_surface_world_z": MOUNT_SURFACE_WORLD_Z,
@@ -43,6 +47,17 @@ def generate_launch_description():
             "return_to_zero_before_pick"
         ),
         "zero_named_target": LaunchConfiguration("zero_named_target"),
+        "use_perception_pose": LaunchConfiguration(
+            "use_perception_pose"
+        ),
+        "perception_pose_semantics": "handle_center",
+        "bag_pose_topic": "/takeaway_perception/handle_pose_base",
+        "bag_pose_frame": "base_link",
+        "bag_pose_timeout": LaunchConfiguration("bag_pose_timeout"),
+        "bag_pose_max_age": LaunchConfiguration("bag_pose_max_age"),
+        "perception_lift_height": LaunchConfiguration(
+            "perception_lift_height"
+        ),
         "place_after_pick": LaunchConfiguration("place_after_pick"),
         "return_to_zero_after_pick": LaunchConfiguration(
             "return_to_zero_after_pick"
@@ -105,6 +120,19 @@ def generate_launch_description():
             default_value="true",
         ),
         DeclareLaunchArgument("zero_named_target", default_value="zero"),
+        DeclareLaunchArgument(
+            "use_perception_pose",
+            default_value="false",
+            description=(
+                "Start D435 ArUco recognition and feed the measured handle "
+                "centre into the existing MoveIt takeaway-bag task."
+            ),
+        ),
+        DeclareLaunchArgument("bag_pose_timeout", default_value="20.0"),
+        DeclareLaunchArgument("bag_pose_max_age", default_value="1.0"),
+        DeclareLaunchArgument(
+            "perception_lift_height", default_value="0.12"
+        ),
         DeclareLaunchArgument("place_after_pick", default_value="true"),
         DeclareLaunchArgument(
             "return_to_zero_after_pick",
@@ -148,6 +176,24 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "random_platform_height_max",
             default_value="0.56",
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(
+                    demo_share,
+                    "launch",
+                    "go2w_takeaway_integration.launch.py",
+                )
+            ),
+            condition=IfCondition(LaunchConfiguration("use_perception_pose")),
+            launch_arguments={
+                "config_file": perception_config,
+                "use_sim_time": "true",
+                "start_aruco_detector": "true",
+                "marker_id": "582",
+                "marker_size": "0.05",
+                "target_frame": "base_link",
+            }.items(),
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(

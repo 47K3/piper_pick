@@ -16,6 +16,7 @@ from launch.actions import LogInfo
 from launch.actions import OpaqueFunction
 from launch.actions import TimerAction
 from launch.conditions import IfCondition
+from launch.conditions import UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -47,7 +48,7 @@ def _find_existing_piper_drivers(process_root=Path("/proc")):
 
 
 def _reject_existing_piper_driver(_context):
-    """Abort before opening CAN when another PiPER driver is already running."""
+    """Abort if another PiPER driver is already running."""
     matches = _find_existing_piper_drivers()
 
     if matches:
@@ -69,6 +70,9 @@ def generate_launch_description():
     can_port = LaunchConfiguration("can_port")
     use_rviz = LaunchConfiguration("use_rviz")
     gripper_multiple = LaunchConfiguration("gripper_val_mutiple")
+    external_description = LaunchConfiguration(
+        "use_external_robot_description"
+    )
 
     driver = Node(
         package="piper",
@@ -135,14 +139,36 @@ def generate_launch_description():
         }],
     )
 
+    # Real 2026-08-04 eye-in-hand calibration for link6 -> camera_link.
+    # The RealSense driver owns the optical child frames below camera_link.
+    wrist_camera_tf = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="piper_wrist_to_camera",
+        condition=UnlessCondition(external_description),
+        arguments=[
+            LaunchConfiguration("camera_x"),
+            LaunchConfiguration("camera_y"),
+            LaunchConfiguration("camera_z"),
+            LaunchConfiguration("camera_qx"),
+            LaunchConfiguration("camera_qy"),
+            LaunchConfiguration("camera_qz"),
+            LaunchConfiguration("camera_qw"),
+            "link6",
+            "camera_link",
+        ],
+    )
+
     moveit_actions = [
         IncludeLaunchDescription(
             _moveit_launch(
                 moveit_share, "static_virtual_joint_tfs.launch.py"
-            )
+            ),
+            condition=UnlessCondition(external_description),
         ),
         IncludeLaunchDescription(
-            _moveit_launch(moveit_share, "rsp.launch.py")
+            _moveit_launch(moveit_share, "rsp.launch.py"),
+            condition=UnlessCondition(external_description),
         ),
         IncludeLaunchDescription(
             _moveit_launch(moveit_share, "move_group.launch.py")
@@ -156,6 +182,15 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("can_port", default_value="can0"),
         DeclareLaunchArgument("use_rviz", default_value="true"),
+        DeclareLaunchArgument(
+            "use_external_robot_description",
+            default_value="false",
+            description=(
+                "Use the Go2-Piper project's combined robot_state_publisher "
+                "and calibrated link6->camera TF instead of publishing a "
+                "second model/TF tree."
+            ),
+        ),
         DeclareLaunchArgument("gripper_val_mutiple", default_value="2"),
         DeclareLaunchArgument("bridge_rate_hz", default_value="50.0"),
         DeclareLaunchArgument("feedback_timeout", default_value="0.25"),
@@ -166,6 +201,13 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument("max_command_step", default_value="0.007"),
         DeclareLaunchArgument("arm_speed_percent", default_value="5.0"),
+        DeclareLaunchArgument("camera_x", default_value="-0.095132495458"),
+        DeclareLaunchArgument("camera_y", default_value="0.012920259279"),
+        DeclareLaunchArgument("camera_z", default_value="0.054793960284"),
+        DeclareLaunchArgument("camera_qx", default_value="-0.005204711301"),
+        DeclareLaunchArgument("camera_qy", default_value="-0.546972678233"),
+        DeclareLaunchArgument("camera_qz", default_value="0.027921389254"),
+        DeclareLaunchArgument("camera_qw", default_value="0.836668510384"),
         DeclareLaunchArgument(
             "gripper_speed_percent", default_value="3.0"
         ),
@@ -179,5 +221,6 @@ def generate_launch_description():
         )),
         driver,
         bridge,
+        wrist_camera_tf,
         TimerAction(period=1.0, actions=moveit_actions),
     ])

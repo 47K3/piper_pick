@@ -28,12 +28,15 @@ def generate_launch_description():
     demo_share = get_package_share_directory("piper_pick_demo")
     go2_share = get_package_share_directory("go2_description")
     piper_gazebo_share = get_package_share_directory("piper_gazebo")
-    gazebo_model_path = os.path.dirname(go2_share)
+    model_paths = [
+        os.path.dirname(go2_share),
+        os.path.join(demo_share, "models"),
+        "/usr/share/gazebo-11/models",
+    ]
     existing_model_path = os.environ.get("GAZEBO_MODEL_PATH")
     if existing_model_path:
-        gazebo_model_path = os.pathsep.join(
-            (gazebo_model_path, existing_model_path)
-        )
+        model_paths.append(existing_model_path)
+    gazebo_model_path = os.pathsep.join(model_paths)
 
     piper_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(

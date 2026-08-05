@@ -1,0 +1,65 @@
+aruco_bag_pose:
+  ros__parameters:
+    use_sim_time: true
+    input_pose_topic: /aruco_single/pose
+    marker_pose_base_topic: /takeaway_perception/marker_pose_base
+    marker_coordinates_topic: /takeaway_perception/marker_coordinates
+    bag_pose_topic: /takeaway_perception/bag_pose
+    coordinates_topic: /takeaway_perception/coordinates
+    status_topic: /takeaway_perception/status
+    target_frame: base_link
+    marker_id: 582
+    # In this isolated experiment the marker itself is the planning target.
+    # Production takeaway picking keeps this false until T_marker_bag is
+    # measured; see takeaway_perception.yaml.
+    marker_to_bag_configured: true
+    marker_to_bag_xyz: [0.0, 0.0, 0.0]
+    marker_to_bag_quaternion: [0.0, 0.0, 0.0, 1.0]
+    stable_sample_count: 8
+    max_position_std_m: 0.010
+    max_yaw_std_rad: 0.15
+    max_translation_jump_m: 0.08
+    max_rotation_jump_rad: 0.50
+    max_pose_age_seconds: 1.0
+    tf_timeout_seconds: 0.25
+    coordinate_log_period_seconds: 1.0
+
+sim_aruco_marker_spawner:
+  ros__parameters:
+    use_sim_time: true
+    world_frame: world
+    camera_frame: camera_color_optical_frame
+    model_name: aruco_marker_582
+    marker_id: 582
+    marker_size: 0.05
+    white_margin: 0.01
+    camera_distance: 0.36
+    wait_timeout_seconds: 30.0
+    ground_truth_topic: /aruco_plan_sim/marker_ground_truth
+
+aruco_plan_validator:
+  ros__parameters:
+    use_sim_time: true
+    marker_pose_topic: /takeaway_perception/bag_pose
+    expected_frame: base_link
+    planning_group: arm
+    end_effector_link: tcp_link
+    goal_topic: /aruco_plan_validation/goal_pose
+    status_topic: /aruco_plan_validation/status
+    pose_timeout_seconds: 30.0
+    max_pose_age_seconds: 1.0
+    marker_standoff: 0.18
+    planning_time_seconds: 8.0
+    planning_attempts: 10
+    execute_trajectory: false
+
+sim_aruco_validation_monitor:
+  ros__parameters:
+    use_sim_time: true
+    ground_truth_topic: /aruco_plan_sim/marker_ground_truth
+    detected_pose_topic: /takeaway_perception/bag_pose
+    plan_status_topic: /aruco_plan_validation/status
+    result_topic: /aruco_plan_sim/result
+    expected_frame: base_link
+    max_position_error_m: 0.03
+    expect_motion_execution: false

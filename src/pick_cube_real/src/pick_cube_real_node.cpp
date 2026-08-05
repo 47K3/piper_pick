@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -19,6 +20,7 @@
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <rclcpp/executors/multi_threaded_executor.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -527,30 +529,84 @@ int main(int argc, char** argv)
     const double pickup_surface_z =
         node->declare_parameter<double>("pickup_surface_z", 0.0);
     const Size3 box_size{
-        node->declare_parameter<double>("box_size_x", 0.070),
+        node->declare_parameter<double>("box_size_x", 0.074),
         node->declare_parameter<double>("box_size_y", 0.110),
         node->declare_parameter<double>("box_size_z", 0.140)};
     const double box_mass =
         node->declare_parameter<double>("box_mass_kg", 0.10);
 
     const double box_grasp_width =
-        node->declare_parameter<double>("box_grasp_width", 0.070);
+        node->declare_parameter<double>("box_grasp_width", 0.074);
     const double physical_gripper_opening =
-        node->declare_parameter<double>("physical_gripper_max_opening", 0.070);
+        node->declare_parameter<double>("physical_gripper_max_opening", 0.080);
     const double gripper_open =
-        node->declare_parameter<double>("gripper_open_half_width", 0.035);
+        node->declare_parameter<double>("gripper_open_half_width", 0.040);
     const double insertion_clearance =
-        node->declare_parameter<double>("minimum_insertion_clearance", 0.0);
+        node->declare_parameter<double>("minimum_insertion_clearance", 0.005);
     const bool flexible_carton_tight_fit =
-        node->declare_parameter<bool>("flexible_carton_tight_fit", true);
+        node->declare_parameter<bool>("flexible_carton_tight_fit", false);
     const double grip_compression =
         node->declare_parameter<double>("grip_compression", 0.001);
+    const bool gripper_calibration_confirmed = node->declare_parameter<bool>(
+        "gripper_gap_calibration_confirmed", false);
+    const bool grasp_test_completed =
+        node->declare_parameter<bool>("grasp_test_completed", false);
+    const bool pick_test_completed =
+        node->declare_parameter<bool>("pick_test_completed", false);
+    const double calibration_half_width_1 = node->declare_parameter<double>(
+        "gripper_calibration_half_width_1", 0.020);
+    const double calibration_gap_1 = node->declare_parameter<double>(
+        "gripper_calibration_measured_gap_1", 0.040);
+    const double calibration_half_width_2 = node->declare_parameter<double>(
+        "gripper_calibration_half_width_2", 0.040);
+    const double calibration_gap_2 = node->declare_parameter<double>(
+        "gripper_calibration_measured_gap_2", 0.080);
+    const double gap_calibration_slope =
+        (calibration_gap_2 - calibration_gap_1) /
+        (calibration_half_width_2 - calibration_half_width_1);
+    const double gap_calibration_offset =
+        calibration_gap_1 -
+        gap_calibration_slope * calibration_half_width_1;
+    const double commanded_hold_gap =
+        box_grasp_width - 2.0 * grip_compression;
     const double gripper_hold =
-        box_grasp_width / 2.0 - grip_compression;
+        (commanded_hold_gap - gap_calibration_offset) /
+        gap_calibration_slope;
+    const double calibrated_open_gap =
+        gap_calibration_offset + gap_calibration_slope * gripper_open;
     const double gripper_effort =
         node->declare_parameter<double>("gripper_effort", 0.5);
+    const bool force_limited_grasp =
+        node->declare_parameter<bool>("force_limited_grasp", true);
+    const double force_close_target_half_width =
+        node->declare_parameter<double>(
+            "force_close_target_half_width", 0.0);
+    const double grasp_close_target =
+        force_limited_grasp ? force_close_target_half_width : gripper_hold;
     const double grasp_wait =
         node->declare_parameter<double>("grasp_wait_seconds", 2.0);
+    const double gripper_feedback_timeout = node->declare_parameter<double>(
+        "gripper_feedback_timeout", 0.5);
+    const double minimum_contact_stall_gap = node->declare_parameter<double>(
+        "minimum_contact_stall_gap", 0.0005);
+    const double minimum_force_contact_stall_half_width =
+        node->declare_parameter<double>(
+            "minimum_force_contact_stall_half_width", 0.005);
+    const double minimum_force_close_travel_half_width =
+        node->declare_parameter<double>(
+            "minimum_force_close_travel_half_width", 0.0005);
+    const double maximum_contact_compression =
+        node->declare_parameter<double>(
+            "maximum_contact_compression", 0.006);
+    const double maximum_contact_gap_above_width =
+        node->declare_parameter<double>(
+            "maximum_contact_gap_above_width", 0.002);
+    const double contact_settle_sample_seconds =
+        node->declare_parameter<double>(
+            "contact_settle_sample_seconds", 0.5);
+    const double maximum_contact_settle_motion =
+        node->declare_parameter<double>(
+            "maximum_contact_settle_motion", 0.0005);
 
     geometry_msgs::msg::Pose grasp_pose = makePose(
         node->declare_parameter<double>("grasp_x", 0.0),
@@ -653,25 +709,61 @@ int main(int argc, char** argv)
         {"release", release_pose}};
 
     bool parameters_valid =
-        (stage == "preview" || stage == "pick_test" || stage == "full") &&
+        (stage == "preview" || stage == "grasp_test" ||
+         stage == "pick_test" || stage == "full") &&
         (!execute_motion || measurements_confirmed) &&
+        (!execute_motion || gripper_calibration_confirmed) &&
+        (stage == "preview" || stage == "grasp_test" ||
+         grasp_test_completed) &&
+        (stage != "full" || pick_test_completed) &&
         box_size.x > 0.0 && box_size.y > 0.0 && box_size.z > 0.0 &&
         table_size.x > 0.0 && table_size.y > 0.0 && table_size.z > 0.0 &&
         base_cutout_half_size >= 0.12 && base_cutout_half_size <= 0.25 &&
         box_mass > 0.0 && box_mass <= 0.30 &&
         box_grasp_width > 0.0 &&
         physical_gripper_opening > 0.0 &&
-        physical_gripper_opening <= 0.070 &&
+        physical_gripper_opening <= 0.080 &&
         insertion_clearance >= 0.0 && insertion_clearance <= 0.005 &&
         (insertion_clearance >= 0.003 || flexible_carton_tight_fit) &&
-        box_grasp_width + insertion_clearance <= physical_gripper_opening &&
         std::abs(box_grasp_width - box_size.x) <= 0.005 &&
-        gripper_open > 0.0 && gripper_open <= 0.035 &&
-        box_grasp_width + insertion_clearance <= 2.0 * gripper_open &&
+        gripper_open > 0.0 && gripper_open <= 0.040 &&
+        2.0 * gripper_open <= physical_gripper_opening + 1.0e-9 &&
+        calibration_half_width_1 >= 0.0 &&
+        calibration_half_width_1 < calibration_half_width_2 &&
+        calibration_half_width_2 <= 0.040 &&
+        calibration_gap_1 >= 0.0 && calibration_gap_1 < calibration_gap_2 &&
+        calibration_gap_2 <= 0.120 &&
+        std::isfinite(gap_calibration_slope) &&
+        gap_calibration_slope >= 0.5 && gap_calibration_slope <= 4.0 &&
+        std::isfinite(gap_calibration_offset) &&
+        std::isfinite(calibrated_open_gap) &&
+        box_grasp_width + insertion_clearance <= calibrated_open_gap &&
         grip_compression >= 0.0005 && grip_compression <= 0.003 &&
+        commanded_hold_gap > 0.0 &&
+        std::isfinite(gripper_hold) &&
         gripper_hold >= 0.0 && gripper_hold < gripper_open &&
+        std::isfinite(grasp_close_target) &&
+        grasp_close_target >= 0.0 &&
+        grasp_close_target < gripper_open &&
+        (!force_limited_grasp ||
+            grasp_close_target + 0.005 <= gripper_hold) &&
         gripper_effort >= 0.5 && gripper_effort <= 3.0 &&
         grasp_wait >= 0.0 && lift_distance >= 0.04 &&
+        gripper_feedback_timeout > 0.0 && gripper_feedback_timeout <= 2.0 &&
+        minimum_contact_stall_gap >= 0.0002 &&
+        minimum_contact_stall_gap <= 0.003 &&
+        minimum_force_contact_stall_half_width >= 0.002 &&
+        minimum_force_contact_stall_half_width <= 0.020 &&
+        minimum_force_close_travel_half_width >= 0.0002 &&
+        minimum_force_close_travel_half_width <= 0.003 &&
+        maximum_contact_compression >= 0.001 &&
+        maximum_contact_compression <= 0.010 &&
+        maximum_contact_gap_above_width >= 0.0 &&
+        maximum_contact_gap_above_width <= 0.005 &&
+        contact_settle_sample_seconds >= 0.2 &&
+        contact_settle_sample_seconds <= 2.0 &&
+        maximum_contact_settle_motion >= 0.0001 &&
+        maximum_contact_settle_motion <= 0.002 &&
         release_clearance >= 0.01 &&
         transport_extra_clearance >= 0.03 &&
         place_x >= 0.15 &&
@@ -722,12 +814,27 @@ int main(int argc, char** argv)
     RCLCPP_INFO(
         node->get_logger(),
         "Top-down geometry: grasp/place tilt from world -Z=%.1f/%.1f deg, "
-        "finger-axis vertical component=%.3f/%.3f, grasp width=%.3f m.",
+        "finger-axis vertical component=%.3f/%.3f, grasp width=%.3f m, "
+        "calibrated open gap=%.3f m, hold target gap=%.3f m "
+        "(joint7=%.4f m).",
         tilt_from_down_degrees,
         place_tilt_from_down_degrees,
         finger_axis.z(),
         place_finger_axis.z(),
-        box_grasp_width);
+        box_grasp_width,
+        calibrated_open_gap,
+        commanded_hold_gap,
+        gripper_hold);
+    if (force_limited_grasp)
+    {
+        RCLCPP_WARN(
+            node->get_logger(),
+            "LOW-FORCE CONTACT MODE: joint7 closes toward %.4f m at effort "
+            "%.2f; carton contact must stall near %.1f mm before any lift.",
+            grasp_close_target,
+            gripper_effort,
+            box_grasp_width * 1000.0);
+    }
     if (insertion_clearance < 0.003)
     {
         RCLCPP_WARN(
@@ -883,6 +990,36 @@ int main(int argc, char** argv)
     }
 
     std::atomic<bool> hold_status{false};
+    std::atomic<double> gripper_feedback_half_width{
+        std::numeric_limits<double>::quiet_NaN()};
+    std::atomic<std::int64_t> gripper_feedback_monotonic_ns{0};
+    auto gripper_feedback_subscription =
+        node->create_subscription<sensor_msgs::msg::JointState>(
+            "/joint_states",
+            50,
+            [&gripper_feedback_half_width,
+             &gripper_feedback_monotonic_ns](
+                const sensor_msgs::msg::JointState::SharedPtr message)
+            {
+                const auto iterator = std::find(
+                    message->name.begin(), message->name.end(), "joint7");
+                if (iterator == message->name.end())
+                {
+                    return;
+                }
+                const auto index = static_cast<std::size_t>(
+                    std::distance(message->name.begin(), iterator));
+                if (index >= message->position.size() ||
+                    !std::isfinite(message->position[index]))
+                {
+                    return;
+                }
+                gripper_feedback_half_width.store(message->position[index]);
+                const auto now = std::chrono::steady_clock::now();
+                gripper_feedback_monotonic_ns.store(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        now.time_since_epoch()).count());
+            });
     auto status_subscription = node->create_subscription<std_msgs::msg::String>(
         "/piper_real_trajectory_bridge/status",
         rclcpp::QoS(1).reliable().transient_local(),
@@ -917,6 +1054,30 @@ int main(int argc, char** argv)
         return finish(1);
     };
 
+    auto releaseAndRetreatWithoutLift = [&]()
+    {
+        if (!callTrigger(node, release_hold_client, "release gripper hold"))
+        {
+            return false;
+        }
+        hold_active = false;
+        if (!setGripperPosition(gripper, gripper_open, 0.02, 0.002))
+        {
+            return false;
+        }
+        if (!scene.applyCollisionObjects({pickup_carton}))
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(300ms);
+        const auto reverse_approach =
+            reverseTrajectory(forward_approach_trajectory);
+        return executeStoredTrajectory(
+            arm,
+            reverse_approach,
+            "grasp-only exact inverse retreat");
+    };
+
     RCLCPP_WARN(node->get_logger(), "1/10 Opening gripper on physical robot.");
     if (!setGripperPosition(gripper, gripper_open, 0.02, 0.002))
     {
@@ -942,9 +1103,11 @@ int main(int argc, char** argv)
     {
         return fail("Gripper hold bridge subscriber is absent.");
     }
+    const double pre_close_feedback_half_width =
+        gripper_feedback_half_width.load();
     hold_status.store(false);
     std_msgs::msg::Float64MultiArray hold_command;
-    hold_command.data = {1.0, gripper_hold, gripper_effort};
+    hold_command.data = {1.0, grasp_close_target, gripper_effort};
     for (int repetition = 0; repetition < 5; ++repetition)
     {
         hold_publisher->publish(hold_command);
@@ -967,9 +1130,127 @@ int main(int argc, char** argv)
     hold_active = true;
     RCLCPP_WARN(
         node->get_logger(),
-        "4/10 Gripper hold confirmed; waiting %.1f s for contact.",
+        "4/10 Low-force gripper close latched; waiting %.1f s before "
+        "physical contact verification.",
         grasp_wait);
     std::this_thread::sleep_for(std::chrono::duration<double>(grasp_wait));
+
+    const double first_settled_feedback_half_width =
+        gripper_feedback_half_width.load();
+    if (force_limited_grasp)
+    {
+        std::this_thread::sleep_for(
+            std::chrono::duration<double>(contact_settle_sample_seconds));
+    }
+
+    const auto feedback_now_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    const auto feedback_stamp_ns = gripper_feedback_monotonic_ns.load();
+    const double feedback_age =
+        static_cast<double>(feedback_now_ns - feedback_stamp_ns) * 1.0e-9;
+    const double feedback_half_width = gripper_feedback_half_width.load();
+    const double feedback_gap =
+        gap_calibration_offset +
+        gap_calibration_slope * feedback_half_width;
+    const double contact_stall_gap = feedback_gap - commanded_hold_gap;
+    const double force_contact_stall_half_width =
+        feedback_half_width - grasp_close_target;
+    const double close_travel_half_width =
+        pre_close_feedback_half_width - feedback_half_width;
+    const double settled_motion = std::abs(
+        feedback_half_width - first_settled_feedback_half_width);
+    const bool feedback_fresh =
+        feedback_stamp_ns > 0 && feedback_age >= 0.0 &&
+        feedback_age <= gripper_feedback_timeout;
+    const bool contact_position_plausible =
+        std::isfinite(feedback_gap) &&
+        feedback_gap <=
+            box_grasp_width + maximum_contact_gap_above_width &&
+        (!force_limited_grasp ||
+            feedback_gap >=
+                box_grasp_width - maximum_contact_compression);
+    const bool contact_stall_verified = force_limited_grasp ?
+        (std::isfinite(force_contact_stall_half_width) &&
+         force_contact_stall_half_width >=
+            minimum_force_contact_stall_half_width) :
+        (std::isfinite(contact_stall_gap) &&
+         contact_stall_gap >= minimum_contact_stall_gap);
+    const bool force_close_moved_and_settled =
+        !force_limited_grasp ||
+        (std::isfinite(pre_close_feedback_half_width) &&
+         close_travel_half_width >=
+            minimum_force_close_travel_half_width &&
+         settled_motion <= maximum_contact_settle_motion);
+
+    RCLCPP_WARN(
+        node->get_logger(),
+        "Physical grasp check: pre-close/final joint7=%.4f/%.4f m, "
+        "calibrated gap=%.1f mm, close travel=%.1f mm, target stall=%.1f mm, "
+        "settle motion=%.2f mm, feedback age=%.3f s.",
+        pre_close_feedback_half_width,
+        feedback_half_width,
+        feedback_gap * 1000.0,
+        close_travel_half_width * 1000.0,
+        force_contact_stall_half_width * 1000.0,
+        settled_motion * 1000.0,
+        feedback_age);
+    if (!feedback_fresh || !contact_position_plausible ||
+        !contact_stall_verified || !force_close_moved_and_settled)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "NO VERIFIED CARTON CONTACT: no lift will execute. Required: fresh "
+            "feedback, gap %.1f..%.1f mm, closure travel >= %.1f mm, "
+            "target stall >= %.1f mm, and settle motion <= %.1f mm.",
+            (box_grasp_width - maximum_contact_compression) * 1000.0,
+            (box_grasp_width + maximum_contact_gap_above_width) * 1000.0,
+            minimum_force_close_travel_half_width * 1000.0,
+            minimum_force_contact_stall_half_width * 1000.0,
+            maximum_contact_settle_motion * 1000.0);
+        if (!releaseAndRetreatWithoutLift())
+        {
+            return fail(
+                "Unverified grasp and automatic release/retreat did not complete.");
+        }
+        if (return_to_safe_park &&
+            !moveNamedTarget(arm, safe_park_target))
+        {
+            return fail(
+                "Unverified grasp was released, but safe park failed.");
+        }
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Grasp rejected safely: carton was not attached in MoveIt and was not lifted.");
+        (void)gripper_feedback_subscription;
+        (void)status_subscription;
+        return finish(3);
+    }
+
+    RCLCPP_WARN(
+        node->get_logger(),
+        "VERIFIED LOW-FORCE CARTON CONTACT: the gripper moved inward and "
+        "settled against the measured carton width before the close target.");
+
+    if (stage == "grasp_test")
+    {
+        if (!releaseAndRetreatWithoutLift())
+        {
+            return fail("Grasp test contact passed, but release/retreat failed.");
+        }
+        if (return_to_safe_park &&
+            !moveNamedTarget(arm, safe_park_target))
+        {
+            return fail("Grasp test passed, but final safe park failed.");
+        }
+        RCLCPP_INFO(
+            node->get_logger(),
+            "SUCCESS: grasp_test verified contact, released at table height, "
+            "retreated, and performed no lift.");
+        (void)gripper_feedback_subscription;
+        (void)status_subscription;
+        return finish(0);
+    }
 
     if (!attachCarton(scene, box_x, box_y, carton_center_z, box_size))
     {
@@ -1114,6 +1395,7 @@ int main(int argc, char** argv)
     RCLCPP_INFO(
         node->get_logger(),
         "10/10 SUCCESS: carton task and inverse waypoint return completed.");
+    (void)gripper_feedback_subscription;
     (void)status_subscription;
     return finish(0);
 }

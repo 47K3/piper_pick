@@ -213,6 +213,21 @@ def _launch_setup(
         context,
         "return_to_zero_before_pick",
     )
+    use_perception_pose = _boolean(context, "use_perception_pose")
+    perception_pose_semantics = LaunchConfiguration(
+        "perception_pose_semantics"
+    ).perform(context).strip()
+    bag_pose_topic = LaunchConfiguration(
+        "bag_pose_topic"
+    ).perform(context).strip()
+    bag_pose_frame = LaunchConfiguration(
+        "bag_pose_frame"
+    ).perform(context).strip()
+    bag_pose_timeout = _finite_float(context, "bag_pose_timeout")
+    bag_pose_max_age = _finite_float(context, "bag_pose_max_age")
+    perception_lift_height = _finite_float(
+        context, "perception_lift_height"
+    )
     zero_named_target = LaunchConfiguration(
         "zero_named_target"
     ).perform(context).strip()
@@ -371,6 +386,13 @@ def _launch_setup(
                 "platform_z": platform_collision_z,
                 "return_to_zero_before_pick": return_to_zero_before_pick,
                 "zero_named_target": zero_named_target,
+                "use_perception_pose": use_perception_pose,
+                "perception_pose_semantics": perception_pose_semantics,
+                "bag_pose_topic": bag_pose_topic,
+                "bag_pose_frame": bag_pose_frame,
+                "bag_pose_timeout": bag_pose_timeout,
+                "bag_pose_max_age": bag_pose_max_age,
+                "perception_lift_height": perception_lift_height,
                 "place_after_pick": place_after_pick,
                 "return_to_zero_after_pick": return_to_zero_after_pick,
                 "place_x": place_x,
@@ -512,6 +534,28 @@ def generate_launch_description():
                 "Move the arm to zero_named_target before starting each "
                 "pick sequence."
             ),
+        ),
+        DeclareLaunchArgument(
+            "use_perception_pose",
+            default_value="false",
+            description=(
+                "Use the stable camera-derived pose instead of launch-time "
+                "bag coordinates for MoveIt target generation."
+            ),
+        ),
+        DeclareLaunchArgument(
+            "perception_pose_semantics",
+            default_value="handle_center",
+        ),
+        DeclareLaunchArgument(
+            "bag_pose_topic",
+            default_value="/takeaway_perception/handle_pose_base",
+        ),
+        DeclareLaunchArgument("bag_pose_frame", default_value="base_link"),
+        DeclareLaunchArgument("bag_pose_timeout", default_value="15.0"),
+        DeclareLaunchArgument("bag_pose_max_age", default_value="1.0"),
+        DeclareLaunchArgument(
+            "perception_lift_height", default_value="0.12"
         ),
         DeclareLaunchArgument(
             "zero_named_target",

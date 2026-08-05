@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <robot name="go2_description">
-  <link name="base">
+  <link name="base_link">
     <inertial>
       <origin xyz="0.021112 0 -0.005366" rpy="0 0 0" />
       <mass value="6.921" />
@@ -34,7 +34,7 @@
   </link>
   <joint name="Head_upper_joint" type="fixed" dont_collapse="true">
     <origin xyz="0.285 0 0.01" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="Head_upper" />
     <axis xyz="0 0 0" />
   </joint>
@@ -78,7 +78,7 @@
   </link>
   <joint name="FL_hip_joint" type="fixed">
     <origin xyz="0.1934 0.0465 0" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="FL_hip" />
   </joint>
   <link name="FL_hip_rotor">
@@ -90,7 +90,7 @@
   </link>
   <joint name="FL_hip_rotor_joint" type="fixed">
     <origin rpy="0 0 0" xyz="0.11215 0.04675 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="FL_hip_rotor" />
   </joint>
   <link name="FL_thigh">
@@ -239,7 +239,7 @@
   </link>
   <joint name="FR_hip_joint" type="fixed">
     <origin xyz="0.1934 -0.0465 0" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="FR_hip" />
   </joint>
   <link name="FR_hip_rotor">
@@ -251,7 +251,7 @@
   </link>
   <joint name="FR_hip_rotor_joint" type="fixed">
     <origin rpy="0 0 0" xyz="0.11215 -0.04675 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="FR_hip_rotor" />
   </joint>
   <link name="FR_thigh">
@@ -400,7 +400,7 @@
   </link>
   <joint name="RL_hip_joint" type="fixed">
     <origin xyz="-0.1934 0.0465 0" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="RL_hip" />
   </joint>
   <link name="RL_hip_rotor">
@@ -412,7 +412,7 @@
   </link>
   <joint name="RL_hip_rotor_joint" type="fixed">
     <origin rpy="0 0 0" xyz="-0.11215 0.04675 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="RL_hip_rotor" />
   </joint>
   <link name="RL_thigh">
@@ -561,7 +561,7 @@
   </link>
   <joint name="RR_hip_joint" type="fixed">
     <origin xyz="-0.1934 -0.0465 0" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="RR_hip" />
   </joint>
   <link name="RR_hip_rotor">
@@ -573,7 +573,7 @@
   </link>
   <joint name="RR_hip_rotor_joint" type="fixed">
     <origin rpy="0 0 0" xyz="-0.11215 -0.04675 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="RR_hip_rotor" />
   </joint>
   <link name="RR_thigh">
@@ -710,26 +710,19 @@
   </link>
   <joint name="imu_joint" type="fixed">
     <origin xyz="-0.02557 0 0.04232" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="imu" />
     <axis xyz="0 0 0" />
   </joint>
-  <link name="radar">
-    <inertial>
-      <origin xyz="0 0 0" rpy="0 0 0" />
-      <mass value="0" />
-      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
-    </inertial>
-  </link>
   <joint name="radar_joint" type="fixed">
     <origin xyz="0.28945 0 -0.046825" rpy="0 2.8782 0" />
-    <parent link="base" />
-    <child link="radar" />
-    <axis xyz="0 0 0" />
+    <parent link="base_link" />
+    <child link="radar_link" />
   </joint>
+  <link name="radar_link" />
   <joint name="front_camera_joint" type="fixed">
     <origin rpy="0 0 0" xyz="0.32715 -0.00003 0.04297" />
-      <parent link="base" />
+      <parent link="base_link" />
       <child link="front_camera" />
   </joint>
   <link name="front_camera">
@@ -859,7 +852,7 @@
   <joint name="piper_mount_joint" type="fixed">
     <!-- Official Go2 body collision top is z=0.057 m in the base frame. -->
     <origin xyz="0 0 0.057" rpy="0 0 0" />
-    <parent link="base" />
+    <parent link="base_link" />
     <child link="piper_mount" />
   </joint>
 

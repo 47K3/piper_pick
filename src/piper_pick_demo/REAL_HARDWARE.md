@@ -76,6 +76,48 @@ place     = (0.20, 0.50, -0.14)
 They are only valid when the physical mount, platforms, and bag reproduce the
 simulation geometry.  Measure them again; do not infer them from world height.
 
+### 2.1 Head-lidar pregrasp clearance
+
+The physical configuration applies equal-and-opposite offsets to the
+`takeaway_bag_pregrasp` named state:
+
+```text
+pregrasp_joint2_offset = -0.10 rad
+pregrasp_joint5_offset = +0.10 rad
+```
+
+The resulting target is `joint2=1.388584 rad`, `joint5=-1.076445 rad`.
+Joint5 therefore retains about 0.144 rad of margin from its -1.22 rad hardware
+limit while the calibrated TCP orientation is preserved. With the current URDF
+FK, `tcp_link` moves about 5.9 mm toward `base_link -X` and 11.1 mm upward from
+the original named state to improve clearance from the Go2 head lidar.
+
+Each offset is limited to 0.20 rad and their sum must remain within 0.02 rad.
+Inspect the complete planned path in RViz with an observer on the physical stop
+before execution. These endpoint offsets do not replace modelling the measured
+lidar pose and geometry in MoveIt's planning scene.
+
+### 2.2 Head lidar and wrist D435 frames
+
+The Go2 lidar still follows the `unitree_go2w_agent_sdk/unitree_ros2` frame
+convention.  The Gazebo-only Piper model now follows the camera-plugin route
+from Agilex-College and contains a rendered D435 plus a ROS 2 depth sensor.
+
+The Go2 description publishes `base_link -> radar_link` at
+`xyz="0.28945 0 -0.046825" rpy="0 2.8782 0"`; `radar_link` is an empty frame.
+The Gazebo Piper description uses the measured `link6 -> camera_link` at
+`xyz="-0.095132495458 0.012920259279 0.054793960284"` and
+`rpy="-0.097436792138 -1.155455839233 0.130269924544"`.  Its 90 x 25 x 25 mm
+body, padded collision, 72 g approximate inertia, and
+`libgazebo_ros_camera.so` sensor exist only in the Gazebo xacro.  The hardware
+MoveIt model continues to receive its padded D435 through PlanningScene.
+
+On hardware, follow the reference `description.launch.py` pattern: publish the
+hand-eye-calibrated static transform from `link6` to the RealSense
+`camera_link`, while the driver publishes its calibrated optical children.
+Use measured PlanningScene objects for MoveIt clearance instead of changing
+the reference URDF dynamics or frame hierarchy.
+
 ## 3. Start the locked real system
 
 First verify that no old Piper driver is running:

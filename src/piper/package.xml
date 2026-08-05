@@ -9,10 +9,14 @@
 
   <depend>rclpy</depend>
   <depend>control_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>moveit_msgs</depend>
   <depend>piper_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>shape_msgs</depend>
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
+  <depend>tf2_ros</depend>
   <depend>trajectory_msgs</depend>
 
   <test_depend>ament_copyright</test_depend>

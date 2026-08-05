@@ -1,9 +1,14 @@
 """Unit tests for the real-trajectory bridge's pure safety helpers."""
 
+from contextlib import nullcontext
 import math
 
 import pytest
 
+from rclpy.action import GoalResponse
+
+from piper.real_trajectory_bridge import RealTrajectoryBridge
+from piper.real_trajectory_bridge import gripper_settle_tolerance
 from piper.real_trajectory_bridge import interpolate_positions
 from piper.real_trajectory_bridge import max_abs_error
 from piper.real_trajectory_bridge import positions_within_limits
@@ -30,4 +35,74 @@ def test_joint_limits_reject_unknown_nonfinite_and_out_of_range_values():
     assert not positions_within_limits(['joint1'], [math.nan])
     assert not positions_within_limits(['joint2'], [-0.01])
     assert positions_within_limits(['joint2'], [-0.01], margin=0.05)
+    assert positions_within_limits(['joint7'], [0.04])
     assert not positions_within_limits(['joint7'], [0.05])
+
+
+def test_only_max_open_gripper_target_uses_saturation_tolerance():
+    assert gripper_settle_tolerance(0.020, 0.004, 0.007) == 0.004
+    assert gripper_settle_tolerance(0.0389, 0.004, 0.007) == 0.004
+    assert gripper_settle_tolerance(0.039, 0.004, 0.007) == 0.007
+    assert gripper_settle_tolerance(0.039916, 0.004, 0.007) == 0.007
+    assert gripper_settle_tolerance(0.040, 0.004, 0.007) == 0.007
+
+
+class _SingleArgumentLogger:
+    def __init__(self):
+        self.errors = []
+        self.warnings = []
+
+    def error(self, message):
+        self.errors.append(message)
+
+    def warning(self, message):
+        self.warnings.append(message)
+
+
+class _GoalCallbackHarness:
+    def __init__(self, valid, reason='ok', can_execute=True):
+        self._state_lock = nullcontext()
+        self._active_group = None
+        self._gripper_hold_enabled = False
+        self._valid = valid
+        self._reason = reason
+        self._can_execute = can_execute
+        self.logger = _SingleArgumentLogger()
+
+    def _validate_trajectory(self, _trajectory, _expected_names, _group):
+        return self._valid, self._reason
+
+    def _can_execute_locked(self):
+        return self._can_execute
+
+    def get_logger(self):
+        return self.logger
+
+
+def test_goal_callback_logs_accepted_trajectory_without_crashing():
+    bridge = _GoalCallbackHarness(valid=True)
+    request = type('Request', (), {'trajectory': object()})()
+
+    response = RealTrajectoryBridge._goal_callback(
+        bridge, request, 'gripper'
+    )
+
+    assert response == GoalResponse.ACCEPT
+    assert bridge._active_group == 'gripper'
+    assert bridge.logger.warnings == [
+        'Accepted physical gripper trajectory.'
+    ]
+
+
+def test_goal_callback_logs_rejected_trajectory_without_crashing():
+    bridge = _GoalCallbackHarness(valid=True, can_execute=False)
+    request = type('Request', (), {'trajectory': object()})()
+
+    response = RealTrajectoryBridge._goal_callback(
+        bridge, request, 'gripper'
+    )
+
+    assert response == GoalResponse.REJECT
+    assert bridge.logger.errors == [
+        'Rejected gripper goal: Bridge is locked or feedback/status is unsafe.'
+    ]

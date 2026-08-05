@@ -3,6 +3,12 @@
 <robot
   name="piper"
   xmlns:xacro="http://ros.org/wiki/xacro">
+  <!-- 2026-08-04 eye-in-hand calibration, expressed as link6 ->
+       camera_link.  The simulation uses the same mounting transform as the
+       real system so that perception/planning tests exercise the deployed
+       TF convention. -->
+  <xacro:arg name="camera_xyz" default="-0.095132495458 0.012920259279 0.054793960284" />
+  <xacro:arg name="camera_rpy" default="-0.097436792138 -1.155455839233 0.130269924544" />
 <!-- world -->
   <link name="world"/>
   <joint name="fixed_base_joint" type="fixed">
@@ -681,6 +687,90 @@
         <robot_param_node>robot_state_publisher</robot_param_node>
     </plugin>
   </gazebo>
+
+  <!-- Wrist-mounted Intel RealSense D435 approximation.  The body axes use
+       the ROS camera_link convention: x forward, y left, z up. -->
+  <joint name="camera_mount_joint" type="fixed">
+    <origin xyz="$(arg camera_xyz)" rpy="$(arg camera_rpy)" />
+    <parent link="link6" />
+    <child link="camera_link" />
+  </joint>
+  <link name="camera_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.072" />
+      <inertia ixx="5.235e-5" ixy="0" ixz="0" iyy="7.5e-6" iyz="0" izz="5.235e-5" />
+    </inertial>
+    <visual name="d435_body_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.025 0.090 0.025" />
+      </geometry>
+      <material name="d435_graphite">
+        <color rgba="0.12 0.13 0.14 1.0" />
+      </material>
+    </visual>
+    <collision name="d435_body_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.030 0.095 0.030" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="camera_optical_joint" type="fixed">
+    <origin xyz="0.0125 0 0" rpy="-1.5707963 0 -1.5707963" />
+    <parent link="camera_link" />
+    <child link="camera_color_optical_frame" />
+  </joint>
+  <link name="camera_color_optical_frame" />
+
+  <gazebo reference="camera_mount_joint">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+
+  <!-- ROS 2 replacement for the ROS 1 OpenNI plugin shown in the
+       Agilex-College tutorial.  One registered depth sensor publishes the
+       same color topic names used by the physical realsense2_camera node. -->
+  <gazebo reference="camera_link">
+    <material>Gazebo/DarkGrey</material>
+    <sensor name="d435_registered_depth" type="depth">
+      <pose>0.0125 0 0 0 0 0</pose>
+      <always_on>true</always_on>
+      <visualize>false</visualize>
+      <update_rate>30.0</update_rate>
+      <camera name="d435_color">
+        <horizontal_fov>1.211259</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+          <format>R8G8B8</format>
+        </image>
+        <depth_camera />
+        <clip>
+          <near>0.10</near>
+          <far>3.0</far>
+        </clip>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.002</stddev>
+        </noise>
+      </camera>
+      <plugin name="d435_ros_camera" filename="libgazebo_ros_camera.so">
+        <ros>
+          <namespace>/camera/camera</namespace>
+          <remapping>color/depth/image_raw:=aligned_depth_to_color/image_raw</remapping>
+          <remapping>color/depth/camera_info:=aligned_depth_to_color/camera_info</remapping>
+          <remapping>color/points:=depth/color/points</remapping>
+        </ros>
+        <camera_name>color</camera_name>
+        <frame_name>camera_color_optical_frame</frame_name>
+        <min_depth>0.10</min_depth>
+        <max_depth>3.0</max_depth>
+      </plugin>
+    </sensor>
+  </gazebo>
+
  <!-- 夹爪抓取中心 -->
 <link name="tcp_link"/>
 
