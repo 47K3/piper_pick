@@ -43,6 +43,43 @@ def test_real_system_uses_feedback_bridge_without_mock_control():
     assert "ros2_control_node" not in source
     assert "GenericSystem" in source  # explanatory docstring only
     assert "demo.launch.py" not in source
+    assert '"move_group_real.launch.py"' in source
+    assert '"move_group.launch.py"' in source
+    assert 'UnlessCondition(use_sim_joint_limits)' in source
+    assert 'IfCondition(use_sim_joint_limits)' in source
+    assert '"use_sim_joint_limits",' in source
+
+
+def test_real_moveit_planning_limits_match_guarded_bridge():
+    limits_path = (
+        REPOSITORY_ROOT
+        / "src/piper_moveit/piper_with_gripper_moveit/config/"
+        "joint_limits_real.yaml"
+    )
+    limits = yaml.safe_load(
+        limits_path.read_text(encoding="utf-8")
+    )["joint_limits"]
+    expected = {
+        "joint1": (-2.6179, 2.6179),
+        "joint2": (0.0, 3.14),
+        "joint3": (-2.967, 0.0),
+        "joint4": (-1.745, 1.745),
+        "joint5": (-1.22, 1.22),
+        "joint6": (-2.09439, 2.09439),
+        "joint7": (0.0, 0.04),
+    }
+    assert {
+        name: (values["min_position"], values["max_position"])
+        for name, values in limits.items()
+    } == expected
+
+    bridge_source = (
+        REPOSITORY_ROOT / "src/piper/piper/real_trajectory_bridge.py"
+    ).read_text(encoding="utf-8")
+    for name, (lower, upper) in expected.items():
+        assert repr(name) in bridge_source
+        assert str(lower) in bridge_source
+        assert str(upper) in bridge_source
 
 
 def test_existing_driver_preflight_detects_a_process(tmp_path):
@@ -89,6 +126,7 @@ def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
     assert 0.5 <= config["gripper_force"] <= 3.0
     assert config["place_retreat_distance"] == 0.03
     assert config["zero_named_target"] == "safe_park"
+    assert config["move_to_named_pregrasp"] is False
     assert config["pregrasp_joint2_offset"] == -0.10
     assert config["pregrasp_joint5_offset"] == 0.10
     assert abs(
@@ -224,6 +262,23 @@ def test_real_pick_failure_preserves_hold_and_pick_stage_lowers_first():
     assert "pregrasp_joint2_offset" in source
     assert "pregrasp_joint5_offset" in source
     assert "pregrasp_joint_offsets" in source
+    assert "if (move_to_named_pregrasp)" in source
+    assert '"approach directly from the current arm state."' in source
+
+
+def test_perception_can_derive_variable_pickup_platform_height():
+    source = _read("src/pick_by_xyz.cpp")
+    config = yaml.safe_load(_read("config/takeaway_bag_pick_real.yaml"))[
+        "pick_takeaway_bag"
+    ]["ros__parameters"]
+    assert "derive_pickup_platform_z_from_perception" in source
+    assert "platform.z = bag_ground_z - platform.size_z / 2.0" in source
+    assert "lift_target_bag_ground_z =" in source
+    assert "bag_ground_z + perception_lift_height" in source
+    assert "lift_pitch_offset" in source
+    assert "Cartesian lift was incomplete" in source
+    assert "compute_ik_client" in source
+    assert config["lift_pitch_offset"] == -0.10
 
 
 def test_bridge_blocks_gripper_goals_while_hold_is_latched():

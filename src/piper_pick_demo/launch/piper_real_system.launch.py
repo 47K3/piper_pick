@@ -69,6 +69,7 @@ def generate_launch_description():
 
     can_port = LaunchConfiguration("can_port")
     use_rviz = LaunchConfiguration("use_rviz")
+    use_sim_joint_limits = LaunchConfiguration("use_sim_joint_limits")
     gripper_multiple = LaunchConfiguration("gripper_val_mutiple")
     external_description = LaunchConfiguration(
         "use_external_robot_description"
@@ -79,6 +80,11 @@ def generate_launch_description():
         executable="piper_single_ctrl",
         name="piper_ctrl_single_node",
         output="screen",
+        # The vendor driver logs seven values for every 50 Hz command at INFO.
+        # That can block its feedback timer and trip the guarded bridge while
+        # a physical trajectory is active.  Keep operational faults visible
+        # while suppressing per-sample command logging.
+        ros_arguments=["--log-level", "warn"],
         parameters=[{
             "can_port": can_port,
             # Never auto-enable a physical arm from a launch file.
@@ -171,7 +177,12 @@ def generate_launch_description():
             condition=UnlessCondition(external_description),
         ),
         IncludeLaunchDescription(
-            _moveit_launch(moveit_share, "move_group.launch.py")
+            _moveit_launch(moveit_share, "move_group_real.launch.py"),
+            condition=UnlessCondition(use_sim_joint_limits),
+        ),
+        IncludeLaunchDescription(
+            _moveit_launch(moveit_share, "move_group.launch.py"),
+            condition=IfCondition(use_sim_joint_limits),
         ),
         IncludeLaunchDescription(
             _moveit_launch(moveit_share, "moveit_rviz.launch.py"),
@@ -182,6 +193,15 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("can_port", default_value="can0"),
         DeclareLaunchArgument("use_rviz", default_value="true"),
+        DeclareLaunchArgument(
+            "use_sim_joint_limits",
+            default_value="false",
+            description=(
+                "Load the wider randomized-Gazebo planning envelope. The "
+                "physical trajectory bridge continues to enforce hardware "
+                "limits before forwarding any trajectory."
+            ),
+        ),
         DeclareLaunchArgument(
             "use_external_robot_description",
             default_value="false",

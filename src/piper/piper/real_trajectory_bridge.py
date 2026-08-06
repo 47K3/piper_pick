@@ -112,6 +112,24 @@ def positions_within_limits(
     return True
 
 
+def speed_within_limit(
+    required_speed: float,
+    speed_limit: float,
+    numerical_tolerance: float = 1.0e-9,
+) -> bool:
+    """Compare a planned speed with its limit without float-boundary noise."""
+    required = float(required_speed)
+    limit = float(speed_limit)
+    tolerance = float(numerical_tolerance)
+    return (
+        finite_values((required, limit, tolerance))
+        and required >= 0.0
+        and limit > 0.0
+        and tolerance >= 0.0
+        and required <= limit + tolerance
+    )
+
+
 def gripper_settle_tolerance(
     target: float,
     nominal_tolerance: float,
@@ -618,7 +636,7 @@ class RealTrajectoryBridge(Node):
         previous_time = -1.0
         previous_positions = None
         first_positions = None
-        for point in trajectory.points:
+        for point_index, point in enumerate(trajectory.points):
             if len(point.positions) != len(names):
                 return False, 'A trajectory point has incomplete positions.'
             ordered = [
@@ -626,7 +644,22 @@ class RealTrajectoryBridge(Node):
                 for name in expected_names
             ]
             if not positions_within_limits(expected_names, ordered):
-                return False, 'A trajectory point violates joint limits.'
+                violations = []
+                for name, value in zip(expected_names, ordered):
+                    lower, upper = JOINT_LIMITS.get(
+                        name, (math.nan, math.nan)
+                    )
+                    if (not math.isfinite(float(value)) or
+                            value < lower or value > upper):
+                        violations.append(
+                            f'{name}={value:.6f} outside '
+                            f'[{lower:.6f}, {upper:.6f}]'
+                        )
+                detail = '; '.join(violations) or 'unknown joint/value'
+                return False, (
+                    f'Trajectory point {point_index} violates joint limits: '
+                    f'{detail}.'
+                )
             point_time = duration_seconds(point.time_from_start)
             if point_time < 0.0 or point_time <= previous_time:
                 return False, 'time_from_start must increase strictly.'
@@ -640,7 +673,7 @@ class RealTrajectoryBridge(Node):
                     if group == 'arm'
                     else self.max_planned_gripper_speed
                 )
-                if required_speed > speed_limit:
+                if not speed_within_limit(required_speed, speed_limit):
                     return False, (
                         f'Trajectory requires {required_speed:.3f} joint '
                         'units/s, above '

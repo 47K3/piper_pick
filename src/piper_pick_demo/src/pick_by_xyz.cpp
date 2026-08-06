@@ -28,7 +28,10 @@
 
 #include <moveit_msgs/msg/attached_collision_object.hpp>
 #include <moveit_msgs/msg/collision_object.hpp>
+#include <moveit_msgs/msg/constraints.hpp>
+#include <moveit_msgs/msg/joint_constraint.hpp>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
+#include <moveit_msgs/srv/get_position_ik.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
@@ -69,6 +72,35 @@ struct PerceptionBagTarget
     double z;
     double yaw;
 };
+
+static moveit_msgs::msg::Constraints makePhysicalPiperJointConstraints(
+    double boundary_inset)
+{
+    const std::map<std::string, std::pair<double, double>> limits{
+        {"joint1", {-2.6179, 2.6179}},
+        {"joint2", {0.0, 3.14}},
+        {"joint3", {-2.967, 0.0}},
+        {"joint4", {-1.745, 1.745}},
+        {"joint5", {-1.22, 1.22}},
+        {"joint6", {-2.09439, 2.09439}}
+    };
+
+    moveit_msgs::msg::Constraints constraints;
+    constraints.name = "physical_piper_joint_limits";
+    for (const auto& [joint_name, bounds] : limits)
+    {
+        const double lower = bounds.first + boundary_inset;
+        const double upper = bounds.second - boundary_inset;
+        moveit_msgs::msg::JointConstraint constraint;
+        constraint.joint_name = joint_name;
+        constraint.position = 0.5 * (lower + upper);
+        constraint.tolerance_below = constraint.position - lower;
+        constraint.tolerance_above = upper - constraint.position;
+        constraint.weight = 1.0;
+        constraints.joint_constraints.push_back(constraint);
+    }
+    return constraints;
+}
 
 static std::optional<PerceptionBagTarget> waitForPerceptionBagTarget(
     const rclcpp::Node::SharedPtr& node,
@@ -496,30 +528,95 @@ static bool planAndExecuteJointTarget(
 
 static bool planAndExecutePose(
     MoveGroupInterface& group,
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<
+        moveit_msgs::srv::GetPositionIK>::SharedPtr& ik_client,
     const geometry_msgs::msg::Pose& target,
     const std::string& target_link)
 {
-    group.stop();
-    group.clearPoseTargets();
-    group.setStartStateToCurrentState();
-    group.setPoseTarget(target, target_link);
-
-    MoveGroupInterface::Plan plan;
-
-    if (group.plan(plan) !=
-        moveit::core::MoveItErrorCode::SUCCESS)
+    if (!ik_client->wait_for_service(5s))
     {
-        group.clearPoseTargets();
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "MoveIt /compute_ik service is unavailable.");
         return false;
     }
 
-    const bool executed =
-        group.execute(plan) ==
-        moveit::core::MoveItErrorCode::SUCCESS;
+    auto request =
+        std::make_shared<moveit_msgs::srv::GetPositionIK::Request>();
+    request->ik_request.group_name = group.getName();
+    request->ik_request.ik_link_name = target_link;
+    request->ik_request.avoid_collisions = true;
+    request->ik_request.robot_state.is_diff = true;
+    request->ik_request.timeout.sec = 1;
+    request->ik_request.pose_stamped.header.frame_id =
+        group.getPoseReferenceFrame();
+    request->ik_request.pose_stamped.header.stamp = node->now();
+    request->ik_request.pose_stamped.pose = target;
 
-    group.stop();
-    group.clearPoseTargets();
-    return executed;
+    auto future = ik_client->async_send_request(request);
+    if (future.wait_for(2s) != std::future_status::ready)
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Collision-aware IK request timed out.");
+        return false;
+    }
+
+    const auto response = future.get();
+    if (!response || response->error_code.val !=
+        moveit_msgs::msg::MoveItErrorCodes::SUCCESS)
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Collision-aware IK failed for the visual approach (code=%d).",
+            response ? response->error_code.val : 0);
+        return false;
+    }
+
+    const auto& solution = response->solution.joint_state;
+    const std::map<std::string, double> all_joint_values = [&solution]()
+    {
+        std::map<std::string, double> values;
+        for (std::size_t index = 0;
+             index < solution.name.size() &&
+             index < solution.position.size();
+             ++index)
+        {
+            values[solution.name[index]] = solution.position[index];
+        }
+        return values;
+    }();
+
+    std::map<std::string, double> arm_joint_target;
+    for (int index = 1; index <= 6; ++index)
+    {
+        const std::string joint_name =
+            "joint" + std::to_string(index);
+        const auto value = all_joint_values.find(joint_name);
+        if (value == all_joint_values.end())
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Collision-aware IK response omitted %s.",
+                joint_name.c_str());
+            return false;
+        }
+        arm_joint_target[joint_name] = value->second;
+    }
+
+    RCLCPP_INFO(
+        rclcpp::get_logger("pick_takeaway_bag"),
+        "Collision-aware IK selected approach joints: "
+        "[%.3f, %.3f, %.3f, %.3f, %.3f, %.3f] rad.",
+        arm_joint_target["joint1"],
+        arm_joint_target["joint2"],
+        arm_joint_target["joint3"],
+        arm_joint_target["joint4"],
+        arm_joint_target["joint5"],
+        arm_joint_target["joint6"]);
+
+    return planAndExecuteJointTarget(group, arm_joint_target);
 }
 
 static bool moveCartesian(
@@ -1175,6 +1272,11 @@ int main(int argc, char** argv)
             "pregrasp_named_target",
             "takeaway_bag_pregrasp");
 
+    const bool move_to_named_pregrasp =
+        node->declare_parameter<bool>(
+            "move_to_named_pregrasp",
+            true);
+
     const double pregrasp_joint2_offset =
         node->declare_parameter<double>(
             "pregrasp_joint2_offset",
@@ -1184,6 +1286,16 @@ int main(int argc, char** argv)
         node->declare_parameter<double>(
             "pregrasp_joint5_offset",
             0.0);
+
+    const bool enforce_physical_joint_constraints =
+        node->declare_parameter<bool>(
+            "enforce_physical_joint_constraints",
+            false);
+
+    const double physical_joint_limit_inset =
+        node->declare_parameter<double>(
+            "physical_joint_limit_inset",
+            0.0005);
 
     const bool return_to_zero_before_pick =
         node->declare_parameter<bool>(
@@ -1273,6 +1385,10 @@ int main(int argc, char** argv)
         node->declare_parameter<bool>(
             "add_mounted_scene_collision", true);
 
+    const bool derive_pickup_platform_z_from_perception =
+        node->declare_parameter<bool>(
+            "derive_pickup_platform_z_from_perception", false);
+
     const BoxObstacle go2_body{
         "go2_body_keepout",
         node->declare_parameter<double>("go2_body_x", 0.0),
@@ -1292,7 +1408,7 @@ int main(int argc, char** argv)
         node->declare_parameter<double>("mount_height", 0.060)
     };
 
-    const BoxObstacle platform{
+    BoxObstacle platform{
         "pickup_platform_surface",
         node->declare_parameter<double>("platform_x", 0.60),
         node->declare_parameter<double>("platform_y", 0.0),
@@ -1361,6 +1477,11 @@ int main(int argc, char** argv)
         node->declare_parameter<double>(
             "grasp_pitch",
             1.65);
+
+    const double lift_pitch_offset =
+        node->declare_parameter<double>(
+            "lift_pitch_offset",
+            0.0);
 
     const double wrist_roll =
         node->declare_parameter<double>(
@@ -1644,6 +1765,17 @@ int main(int argc, char** argv)
         bag_yaw = perception_target->yaw;
         lift_target_bag_ground_z =
             bag_ground_z + perception_lift_height;
+
+        if (derive_pickup_platform_z_from_perception)
+        {
+            platform.z = bag_ground_z - platform.size_z / 2.0;
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Derived pickup platform from perceived bag geometry: "
+                "surface_z=%.4f, collision_center_z=%.4f.",
+                bag_ground_z,
+                platform.z);
+        }
     }
 
     const auto valid_joint_target =
@@ -1666,6 +1798,8 @@ int main(int argc, char** argv)
         std::abs(pregrasp_joint2_offset + pregrasp_joint5_offset) > 0.02 ||
         !std::isfinite(bag_x) || !std::isfinite(bag_y) ||
         !std::isfinite(bag_ground_z) || !std::isfinite(bag_yaw) ||
+        (derive_pickup_platform_z_from_perception &&
+         !use_perception_pose) ||
         bag_x < workspace_min_x || bag_x > workspace_max_x ||
         bag_y < workspace_min_y || bag_y > workspace_max_y ||
         bag_ground_z < workspace_min_z ||
@@ -1689,6 +1823,10 @@ int main(int argc, char** argv)
         drop_platform.size_z <= 0.0 ||
         !std::isfinite(lift_target_bag_ground_z) ||
         lift_target_bag_ground_z + 1.0e-6 < bag_ground_z ||
+        !std::isfinite(lift_pitch_offset) ||
+        std::abs(lift_pitch_offset) > 0.40 ||
+        grasp_pitch + lift_pitch_offset <= 0.0 ||
+        grasp_pitch + lift_pitch_offset >= 3.14159265359 ||
         lift_velocity_scaling_factor <= 0.0 ||
         lift_velocity_scaling_factor > 1.0 ||
         lift_acceleration_scaling_factor <= 0.0 ||
@@ -1742,6 +1880,9 @@ int main(int argc, char** argv)
     const auto gazebo_grasp_lock_client =
         node->create_client<std_srvs::srv::SetBool>(
             "/takeaway_bag/set_attached");
+    const auto compute_ik_client =
+        node->create_client<moveit_msgs::srv::GetPositionIK>(
+            "/compute_ik");
     bool gazebo_grasp_locked = false;
 
     rclcpp::executors::SingleThreadedExecutor
@@ -1845,6 +1986,27 @@ int main(int argc, char** argv)
     arm.setGoalPositionTolerance(0.01);
     arm.setGoalOrientationTolerance(0.10);
 
+    if (enforce_physical_joint_constraints)
+    {
+        if (!std::isfinite(physical_joint_limit_inset) ||
+            physical_joint_limit_inset < 0.0 ||
+            physical_joint_limit_inset > 0.01)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "physical_joint_limit_inset must be in [0.0, 0.01] rad.");
+            return finish(1);
+        }
+        arm.setPathConstraints(
+            makePhysicalPiperJointConstraints(
+                physical_joint_limit_inset));
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Physical PiPER joint constraints enabled inside the selected "
+            "MoveIt planning envelope (boundary inset %.4f rad).",
+            physical_joint_limit_inset);
+    }
+
     gripper.setPlanningTime(5.0);
 
     if (return_to_zero_before_pick)
@@ -1867,25 +2029,35 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(300ms);
     }
 
-    RCLCPP_INFO(
-        node->get_logger(),
-        "1. Moving arm to named target '%s'",
-        pregrasp_named_target.c_str());
-
-    const std::map<std::string, double> pregrasp_joint_offsets{
-        {"joint2", pregrasp_joint2_offset},
-        {"joint5", pregrasp_joint5_offset}
-    };
-
-    if (!planAndExecuteNamedTarget(
-            arm,
-            pregrasp_named_target,
-            pregrasp_joint_offsets))
+    if (move_to_named_pregrasp)
     {
-        return finish(1);
-    }
+        RCLCPP_INFO(
+            node->get_logger(),
+            "1. Moving arm to named target '%s'",
+            pregrasp_named_target.c_str());
 
-    std::this_thread::sleep_for(200ms);
+        const std::map<std::string, double> pregrasp_joint_offsets{
+            {"joint2", pregrasp_joint2_offset},
+            {"joint5", pregrasp_joint5_offset}
+        };
+
+        if (!planAndExecuteNamedTarget(
+                arm,
+                pregrasp_named_target,
+                pregrasp_joint_offsets))
+        {
+            return finish(1);
+        }
+
+        std::this_thread::sleep_for(200ms);
+    }
+    else
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "1. Skipping the fixed named pregrasp; planning the visual "
+            "approach directly from the current arm state.");
+    }
 
     const geometry_msgs::msg::Pose
         named_pregrasp_pose =
@@ -1931,7 +2103,7 @@ int main(int argc, char** argv)
 
     RCLCPP_INFO(
         node->get_logger(),
-        "Named pregrasp TCP: "
+        "Initial TCP before visual approach: "
         "position=(%.3f, %.3f, %.3f), "
         "orientation=(%.4f, %.4f, %.4f, %.4f)",
         named_pregrasp_pose.position.x,
@@ -2028,6 +2200,18 @@ int main(int argc, char** argv)
     geometry_msgs::msg::Pose lift_pose =
         grasp_pose;
 
+    tf2::Quaternion lift_horizontal_orientation;
+    lift_horizontal_orientation.setRPY(
+        0.0,
+        grasp_pitch + lift_pitch_offset,
+        0.0);
+    tf2::Quaternion lift_quaternion =
+        randomized_bag_rotation *
+        lift_horizontal_orientation *
+        wrist_rotation;
+    lift_quaternion.normalize();
+    lift_pose.orientation = tf2::toMsg(lift_quaternion);
+
     const double direct_lift_target_bag_ground_z =
         place_after_pick
         ? std::max(
@@ -2109,6 +2293,8 @@ int main(int argc, char** argv)
 
     if (!planAndExecutePose(
             arm,
+            node,
+            compute_ik_client,
             target_pregrasp_pose,
             "tcp_link"))
     {
@@ -2217,19 +2403,48 @@ int main(int argc, char** argv)
         node->get_logger(),
         "8. Dynamically lifting vertically %.3f m "
         "to fixed bag-bottom base_link Z=%.3f at velocity scale=%.3f, "
-        "acceleration scale=%.3f",
+        "acceleration scale=%.3f, pitch %.3f -> %.3f rad",
         direct_lift_distance,
         direct_lift_target_bag_ground_z,
         lift_velocity_scaling_factor,
-        lift_acceleration_scaling_factor);
+        lift_acceleration_scaling_factor,
+        grasp_pitch,
+        grasp_pitch + lift_pitch_offset);
 
-    if (direct_lift_distance > 1.0e-6 &&
-        !moveCartesian(
-             arm,
-             lift_pose,
-             0.95,
-             lift_velocity_scaling_factor,
-             lift_acceleration_scaling_factor))
+    bool lift_completed = direct_lift_distance <= 1.0e-6;
+    if (!lift_completed)
+    {
+        lift_completed = moveCartesian(
+            arm,
+            lift_pose,
+            0.95,
+            lift_velocity_scaling_factor,
+            lift_acceleration_scaling_factor);
+    }
+
+    if (!lift_completed)
+    {
+        RCLCPP_WARN(
+            node->get_logger(),
+            "Cartesian lift was incomplete. Falling back to a "
+            "collision-aware IK joint goal for the same lift pose.");
+        arm.setMaxVelocityScalingFactor(
+            lift_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            lift_acceleration_scaling_factor);
+        lift_completed = planAndExecutePose(
+            arm,
+            node,
+            compute_ik_client,
+            lift_pose,
+            "tcp_link");
+        arm.setMaxVelocityScalingFactor(
+            arm_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            arm_acceleration_scaling_factor);
+    }
+
+    if (!lift_completed)
     {
         RCLCPP_ERROR(
             node->get_logger(),
@@ -2256,12 +2471,34 @@ int main(int argc, char** argv)
             node->get_logger(),
             "9. Pick-only stage: lowering the bag back to the grasp "
             "height before release");
-        if (!moveCartesian(
+        bool lowered_to_grasp = moveCartesian(
+            arm,
+            grasp_pose,
+            0.95,
+            lift_velocity_scaling_factor,
+            lift_acceleration_scaling_factor);
+        if (!lowered_to_grasp)
+        {
+            RCLCPP_WARN(
+                node->get_logger(),
+                "Cartesian lowering was incomplete. Falling back to a "
+                "collision-aware IK joint goal for the grasp pose.");
+            arm.setMaxVelocityScalingFactor(
+                lift_velocity_scaling_factor);
+            arm.setMaxAccelerationScalingFactor(
+                lift_acceleration_scaling_factor);
+            lowered_to_grasp = planAndExecutePose(
                 arm,
+                node,
+                compute_ik_client,
                 grasp_pose,
-                0.95,
-                lift_velocity_scaling_factor,
-                lift_acceleration_scaling_factor))
+                "tcp_link");
+            arm.setMaxVelocityScalingFactor(
+                arm_velocity_scaling_factor);
+            arm.setMaxAccelerationScalingFactor(
+                arm_acceleration_scaling_factor);
+        }
+        if (!lowered_to_grasp)
         {
             RCLCPP_ERROR(
                 node->get_logger(),

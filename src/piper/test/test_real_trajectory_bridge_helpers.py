@@ -12,6 +12,7 @@ from piper.real_trajectory_bridge import gripper_settle_tolerance
 from piper.real_trajectory_bridge import interpolate_positions
 from piper.real_trajectory_bridge import max_abs_error
 from piper.real_trajectory_bridge import positions_within_limits
+from piper.real_trajectory_bridge import speed_within_limit
 
 
 def test_interpolation_is_bounded():
@@ -37,6 +38,13 @@ def test_joint_limits_reject_unknown_nonfinite_and_out_of_range_values():
     assert positions_within_limits(['joint2'], [-0.01], margin=0.05)
     assert positions_within_limits(['joint7'], [0.04])
     assert not positions_within_limits(['joint7'], [0.05])
+
+
+def test_speed_limit_allows_only_float_roundoff_at_boundary():
+    assert speed_within_limit(0.35, 0.35)
+    assert speed_within_limit(0.3500000001, 0.35)
+    assert not speed_within_limit(0.350001, 0.35)
+    assert not speed_within_limit(math.nan, 0.35)
 
 
 def test_only_max_open_gripper_target_uses_saturation_tolerance():

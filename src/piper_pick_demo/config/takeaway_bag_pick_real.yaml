@@ -5,8 +5,16 @@ pick_takeaway_bag:
     gripper_force_backend: piper_joint_command
     use_gazebo_grasp_lock: false
     real_gripper_hold_position: 0.0
+    # Keep every real trajectory inside the hardware envelope even when the
+    # launch deliberately selects the broader simulation planning limits.
+    enforce_physical_joint_constraints: true
+    physical_joint_limit_inset: 0.0005
 
     pregrasp_named_target: takeaway_bag_pregrasp
+    # The physical eye-in-hand workflow starts from the freshly verified
+    # current pose (normally zero) and plans straight to the visual approach.
+    # Simulation keeps the legacy named-pregrasp stage by default.
+    move_to_named_pregrasp: false
     # Move the wrist away from joint5's -1.22 rad hardware limit and clear the
     # Go2 head lidar. Equal-and-opposite offsets preserve the calibrated TCP
     # orientation. FK for this model moves tcp_link about 5.9 mm toward
@@ -83,6 +91,10 @@ pick_takeaway_bag:
     grasp_offset_y: 0.00
     grasp_offset_z: 0.00
     grasp_pitch: 1.65
+    # Slightly raise the wrist while lifting. The 2026-08-06 real trial
+    # verified that pitch 2.10 can only rise about 2 cm, while 2.00 reaches
+    # the configured 5 cm lift with a collision-aware physical joint path.
+    lift_pitch_offset: -0.10
     wrist_roll: 1.57079632679
     reference_bag_yaw: 1.57079632679
     approach_distance: 0.02
