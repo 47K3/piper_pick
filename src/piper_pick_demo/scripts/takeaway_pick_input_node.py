@@ -8,6 +8,7 @@ import time
 
 from geometry_msgs.msg import PoseStamped
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy
 from rclpy.qos import QoSProfile
@@ -240,7 +241,7 @@ def main(args=None):
     node = TakeawayPickInputNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         try:

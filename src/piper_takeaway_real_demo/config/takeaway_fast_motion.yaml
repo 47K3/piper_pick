@@ -1,0 +1,37 @@
+# PiPER-on-Go2 fast_v1 stability-test overlay.
+#
+# This file intentionally contains only motion parameters.  Load it through
+# takeaway_fast_pick.launch.py (or motion_config:=...) after the calibrated
+# takeaway_real_demo.yaml.  Do not use it as demo_config: it does not contain
+# the measured marker-to-handle transform or perception readiness settings.
+pick_takeaway_bag:
+  ros__parameters:
+    # Optional step above the globally verified 0.045/0.0075 baseline.  With
+    # the selected MoveIt limits, arm scale 0.06 requests at most about
+    # 0.30 rad/s, below the guarded trajectory bridge ceiling of 0.35 rad/s.
+    arm_velocity_scaling_factor: 0.06
+    arm_acceleration_scaling_factor: 0.01
+
+    # The vertical lift is the main disturbance applied to the mobile base.
+    # fast_v1 raises the globally verified lift scale from 0.03 to 0.05 while
+    # retaining the 5 cm geometry and -0.10 rad pitch compensation.
+    lift_velocity_scaling_factor: 0.05
+    lift_acceleration_scaling_factor: 0.005
+
+    # These values are used only if a future run enables the carry/place
+    # branch.  The fast stability preset itself still runs pick/lift/return.
+    carry_velocity_scaling_factor: 0.04
+    carry_acceleration_scaling_factor: 0.006
+
+    # Speed up only the planned open/release trajectory.  The force-limited
+    # physical grasp hold remains at the bridge's conservative hold speed.
+    gripper_open_velocity_scale: 0.04
+    gripper_acceleration_scale: 0.004
+
+    # Safety invariants are repeated here so an accidental parameter-file
+    # reordering cannot disable the physical envelope.
+    enforce_physical_joint_constraints: true
+    physical_joint_limit_inset: 0.0005
+    use_gazebo_grasp_lock: false
+    gripper_force_backend: piper_joint_command
+    attach_moveit_object: false

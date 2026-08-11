@@ -1,6 +1,6 @@
 # PiPER + D435 + ArUco + MoveIt + Go2W 项目综合手册
 
-> 文档版本：2026-08-06
+> 文档版本：2026-08-09
 > 工作区：`/home/zyw/piper_pick_ws`
 > 当前开发分支：`agent/d435-aruco-handle-pick`
 
@@ -204,6 +204,118 @@ quaternion_xyzw: [0.7071067812, 0.0, 0.0, 0.7071067812]
 [`src/piper_takeaway_real_demo/config/takeaway_real_demo.yaml`](src/piper_takeaway_real_demo/config/takeaway_real_demo.yaml)。
 它不是手眼外参，也不是相机识别结果，而是“提手中心坐标系在二维码坐标系中的
 位姿”。二维码重新粘贴、袋体尺寸改变或软袋形变明显时需要重新测量。
+
+### 4.4 Go2 背载 PiPER 的工作空间模型
+
+工作空间必须区分“连杆长度给出的理论外包络”“扣除 Go2 干涉后的安装可用域”
+和“给定抓取姿态与完整任务阶段的实际可执行域”。三者不能用同一个 XYZ 长方体
+代替。
+
+#### 4.4.1 理论外包络
+
+当前 URDF 中，从 `base_link` 到 `tcp_link` 的主要尺寸约为：基座到肩部
+`0.123 m`、大臂 `0.285 m`、小臂 `0.252 m`、腕部 `0.091 m`、夹爪基座到
+TCP `0.1358 m`，合计约 `0.887 m`。因此可取 `R=0.89 m` 作为机械臂加夹爪
+完全伸展时的 TCP 理论外包络半径。
+
+以 PiPER 安装基座为原点，令
+
+```text
+rho = sqrt(x^2 + y^2)
+```
+
+忽略关节限位、自碰撞和末端姿态时，理论上半球外包络为：
+
+```text
+W_outer = {(x,y,z) | rho^2 + z^2 <= 0.89^2, z >= 0}
+```
+
+给定高度 `z` 时，其理论最大水平半径为：
+
+```text
+rho_max(z) = sqrt(0.89^2 - z^2)
+```
+
+例如 `z=0.10/0.40/0.60/0.80 m` 时，理论水平半径分别约为
+`0.884/0.795/0.657/0.390 m`。这是包住真实工作空间的几何上界，不表示球面内
+每个点都存在 IK，也不表示同一点能满足任意夹爪姿态。
+
+独立 PiPER 模型使用 `base_link` 表达该坐标；Go2W 组合模型中应使用
+`piper_base_link`。不要以 Go2 机身 `base_link` 为球心，也不要把机械臂在狗背
+上的安装高度重复加到目标坐标。
+
+#### 4.4.2 Go2 安装裁剪
+
+PiPER 安装在 Go2 背部后，Go2 机身、鞍座、安装法兰、头部雷达、相机和线缆会
+侵入理论半球。保守的第一层近似是从 PiPER 基座平面向上裁掉约 `0.10 m`：
+
+```text
+W_cut = {(x,y,z) in W_outer | z >= 0.10}
+```
+
+在该近似下，位置候选应满足：
+
+```text
+0.10 <= z <= 0.89
+rho <= sqrt(0.89^2 - z^2)
+```
+
+实际底部不是平面，而是随方位角变化的不规则边界。令 `C_go2` 为 Go2 机身、
+安装结构、雷达、相机和线缆碰撞几何按安全余量膨胀后的并集，则安装可用域应写为：
+
+```text
+W_mount = W_outer - C_go2
+```
+
+工程实现中，`z>=0.10 m` 只是便于理解和初筛的保守近似；最终应以 MoveIt 中的
+Go2、安装座和相机碰撞体为准。身体前后、左右的突出结构不同，因此不能仅通过
+提高一个 `workspace_min_z` 参数准确表示底部裁剪。
+
+#### 4.4.3 实际抓取可执行域
+
+实际任务还要求预抓取、插入、夹紧后的抬升、退避和回停全部可解且无碰撞。
+对于目标位置 `p`、抓取姿态 `R_g` 和抬升姿态 `R_l`，任务可用域为：
+
+```text
+W_task = {p in W_mount |
+          IK(pregrasp(p), R_g) exists,
+          IK(grasp(p), R_g) exists,
+          IK(lift(p), R_l) exists,
+          all paths satisfy collision and physical joint limits}
+```
+
+所以 `W_task` 是与目标方位、夹爪姿态、插入方向、抬升高度和当前碰撞场景相关的
+不规则子集，通常显著小于半径 `0.89 m` 的半球；关节折叠、自碰撞和最小伸展
+距离还可能在半球内部形成不可达孔洞。
+
+当前真机感知输入仍使用一个粗略的提手中心包围盒：
+
+```yaml
+workspace_min: [-0.55, -0.55, -0.35]
+workspace_max: [ 0.90,  0.55,  0.40]
+```
+
+该长方体只是异常坐标初筛，不是机械臂真实工作空间；其中部分角点甚至位于
+`R=0.89 m` 球面之外。它也不能表达“较近目标可以更高、较远目标必须更低”的
+耦合关系。
+
+2026-08-09 使用当前真机抓取姿态、`2.5 cm` 插入和 `5 cm` 抬升进行的只读
+避碰 IK 扫描得到：
+
+| 提手中心 `(x,z)` / m | 预抓取 IK | 抓取 IK | 抬升 IK | 完整三阶段 |
+|---|---|---|---|---|
+| `(0.549, 0.380)` | 成功 | 成功 | 成功 | 可行 |
+| `(0.549, 0.400)` | 成功 | 成功 | 无解 | 不可行 |
+| `(0.549, 0.420)` | 无解 | 无解 | 无解 | 不可行 |
+| `(0.549, 0.437)` | 无解 | 无解 | 无解 | 不可行 |
+| `(0.450, 0.420)` | 成功 | 成功 | 成功 | 可行 |
+| `(0.400, 0.450)` | 成功 | 成功 | 成功 | 可行 |
+
+这组结果只验证了给定姿态下的 IK，不等同于真机执行验证，但足以说明不能把输入
+上限统一扩大到 `z=0.45 m` 后直接进入 `READY`。面向现实应用，推荐把较宽的
+几何包络只用于接收候选目标，再在协调器进入 `READY` 前依次执行预抓取、抓取、
+抬升和返回阶段的只规划检查，并输出 `NO_APPROACH_IK`、`NO_GRASP_IK`、
+`NO_LIFT_IK` 或 `COLLISION` 等具体拒绝原因。
 
 ---
 
@@ -731,13 +843,22 @@ launch，再重新启动、等待新的稳定坐标并执行；这样不会复�
 | `ready_sample_count` | `5` | 协调器连续 READY 周期 |
 | `grasp_pitch` | `2.10 rad` | 真机基线抓取俯仰 |
 | `lift_pitch_offset` | `-0.10 rad` | 抬升时俯仰补偿 |
-| `approach_distance` | `0.02 m` | 插入前直线接近距离 |
-| `grasp_insertion_depth` | `0.025 m` | 根据实物观察由 4 cm 减为 2.5 cm |
+| `approach_distance` | `0.0 m` | 真机直达闭合目标，不生成 20 mm 对准路径 |
+| `grasp_insertion_depth` | `0.0 m` | 关闭所有探入路径 |
 | `lift_height` | `0.05 m` | 抬升高度 |
 | `hold_seconds` | `10 s` | 抬升后保持时间 |
-| `gripper_open` | `0.020 m` | MoveIt 单侧模型量，驱动倍率 2 时总开幅约 4 cm |
+| `gripper_pregrasp_open` | `0.020 m` | 抓取前 MoveIt 半行程；总开幅约 4 cm，避免碰倒软袋 |
+| `gripper_release_open` | `0.020 m` | 与预抓取开度严格相同；释放直接张到约 4 cm 总开幅 |
 | `gripper_force` | `1.0` | 当前轻载基线 |
+| `direct_carry_retract_distance` | `0.16 m` | 保持抓取四元数，沿夹爪后方撤离平台 |
+| `direct_carry_target_tcp_z` | `0.50 m` | 动态携带姿态的最低 TCP 高度；不会降低更高的抓取点 |
 | `return_to_zero_before_pick` | `false` | 保存脚本从当前姿态开始规划 |
+
+抓取后的携带路径现在固定完整 TCP 四元数，而不再只固定 `joint6`。夹爪开合轴
+（`tcp_link` 局部 Y）相对 `base_link +Z` 的倾角必须不超过 `0.10 rad`；程序在闭合
+前预规划并验证完整笛卡尔路径，路径不足 100%、姿态偏差超过 `0.05 rad` 或 joint6
+变化超过 `0.35 rad` 都会在夹紧前终止本轮。这样不会抓住袋子后才发现携带姿态
+不可达。
 
 保存脚本当前不会在 launch 一开始自动回零，也不会在回零后重新等待视觉锁存。
 若需要“启动 → 回零 → 观察 → 锁存 → 抓取”的单进程流程，应作为后续明确功能实现，
@@ -925,6 +1046,23 @@ ros2 launch piper_pick_demo \
 - 实际物体位置、姿态、平台高度和随机种子；
 - 失败阶段，而不是只记录“成功/失败”。
 
+### 14.3 真机 rosbag 全局压缩策略
+
+所有新真机记录统一使用 `piper_takeaway_real_demo` 提供的入口：
+
+```bash
+ros2 run piper_takeaway_real_demo takeaway_record_real_experiment \
+  --output \
+  /home/zyw/piper_pick_ws/experiment_results/REAL_TRIAL_TIMESTAMP/rosbag
+```
+
+该入口不记录任何 D435 原始或压缩图像，只保留 `camera_info`、视觉解算坐标和其他
+真机遥测，同时启用文件级 zstd 和 1 GiB 分片。实时观察仍使用原始图像话题，不受
+记录策略影响。用 `Ctrl+C` 停止后必须等待压缩收尾完成，再用 `ros2 bag info`
+检查消息数和话题，确认不存在 `sensor_msgs/msg/Image` 或
+`sensor_msgs/msg/CompressedImage`，并在 `metadata.yaml` 中确认
+`compression_mode: FILE`、`compression_format: zstd`。
+
 ---
 
 ## 15. 常见故障排查
@@ -1061,16 +1199,16 @@ colcon build --symlink-install --packages-select piper_takeaway_real_demo
 
 | 现象 | 优先参数 | 当前值 |
 |---|---|---:|
-| 夹爪探入提手过深 | `grasp_insertion_depth` | `0.025 m` |
-| 接近起点离提手太近/远 | `approach_distance` | `0.02 m` |
-| 夹爪开幅过大 | launch 的 `gripper_open` | `0.020 m` 模型量 |
+| TCP 相对二维码位置不准 | `aruco_tcp_offset_from_handle_xyz` | `[0,+0.010,+0.0155] m`，最终 marker→TCP 为 `[0,+0.115,-0.035] m` |
+| 出现额外对准/回撤 | `direct_grasp_without_cartesian_alignment` | `true`；`approach_distance=0.0 m` |
+| 抓取前手指碰到并推走袋子 | `gripper_pregrasp_open` | `0.020 m` 模型量（约 4 cm 总开幅） |
+| 释放开度出现先放大后缩回 | `gripper_release_open` | 必须等于 `0.020 m` 预抓取开度 |
 | 抬升 IK 不可达 | `grasp_pitch`、`lift_pitch_offset` | `2.10`、`-0.10 rad` |
 | 二维码到提手方向错误 | `marker_to_handle_xyz/quaternion` | 见第 4.3 节 |
 | 静止识别波动 | 稳定窗口、位置/偏航标准差阈值 | `15` 帧、`0.008 m`、`0.10 rad` |
 
-不要用修改 `T_marker_handle` 来补偿抓取器自身的 TCP/插入偏差；前者是视觉几何，
-后者应通过 `grasp_offset_*`、`approach_distance` 或
-`grasp_insertion_depth` 调整。
+不要用修改 `T_marker_handle` 来补偿抓取器自身的 TCP 偏差；前者继续表示真实提手
+顶点。真机最终闭合点应通过 `aruco_tcp_offset_from_handle_xyz` 调整。
 
 ---
 

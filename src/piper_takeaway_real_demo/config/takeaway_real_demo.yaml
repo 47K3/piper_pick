@@ -14,7 +14,9 @@ aruco_handle_pose:
     # The physical marker was mounted on the opposite side of its originally
     # assumed in-plane axis.  Therefore marker-centre -> handle-apex is
     # +10.5 cm along marker Y (not -10.5 cm).  The 5.05 cm marker-front ->
-    # handle-plane depth remains model-derived.
+    # handle-plane depth remains model-derived.  This transform ends at the
+    # handle arch apex; the grasp task separately derives the inner-finger
+    # path through the opening.
     marker_to_handle_configured: true
     marker_to_handle_xyz: [0.0, 0.105, -0.0505]
     marker_to_handle_quaternion: [0.7071067812, 0.0, 0.0, 0.7071067812]
@@ -28,47 +30,39 @@ aruco_handle_pose:
     tf_timeout_seconds: 0.15
     coordinate_log_period_seconds: 1.0
 
-takeaway_pick_input:
-  ros__parameters:
-    input_pose_topic: /takeaway_perception/handle_pose_base
-    target_pose_topic: /takeaway_pick/target_pose
-    status_topic: /takeaway_pick_input/status
-    expected_frame: base_link
-    max_pose_age_seconds: 1.0
-    # Permit a side-facing eye-in-hand start and a platform below the arm
-    # base. MoveIt IK/planning remains the final reachability gate.
-    workspace_min: [-0.55, -0.55, -0.35]
-    workspace_max: [0.70, 0.55, 0.40]
-
 piper_takeaway_real_demo:
   ros__parameters:
     perception_status_topic: /takeaway_perception/handle_status
     pick_input_status_topic: /takeaway_pick_input/status
     bridge_status_topic: /piper_real_trajectory_bridge/status
+    pick_result_topic: /takeaway_pick_task/result
     prepare_service: /takeaway_pick_input/prepare
     clear_service: /takeaway_pick_input/clear
     status_topic: /piper_takeaway_real_demo/status
     expected_frame: base_link
     status_timeout_seconds: 2.0
     ready_sample_count: 5
+    # The launch file keeps this false unless both active_observation:=true
+    # and start_motion_task:=true were explicitly selected.
+    active_observation_enabled: false
+    observation_status_topic: /piper_active_observation/status
+    observation_start_service: /piper_active_observation/start
+    observation_marker_missing_seconds: 1.0
 
-# Optional physical-bag overrides for the existing MoveIt task. Keeping them
-# here avoids editing piper_pick_demo/config/takeaway_bag_pick_real.yaml.
-pick_takeaway_bag:
+piper_camera_collision_model:
   ros__parameters:
-    bag_length: 0.20
-    bag_depth: 0.10
-    bag_height: 0.10
-    handle_outer_width: 0.11
-    handle_diameter: 0.012
-    handle_mount_overlap: 0.001
-    grasp_offset_x: 0.00
-    grasp_offset_y: 0.00
-    grasp_offset_z: 0.00
-    approach_distance: 0.02
-    # Physical trials showed that 4 cm drove the fingers too far through the
-    # thin handle.  Keep the TCP 1.5 cm shallower while preserving the same
-    # approach axis and grasp orientation.
-    grasp_insertion_depth: 0.025
-    workspace_min_z: -0.35
-    derive_pickup_platform_z_from_perception: true
+    # Attach a padded D435 box to link6 before the large observation scan.
+    parent_link: link6
+    camera_x: -0.095132495458
+    camera_y: 0.012920259279
+    camera_z: 0.054793960284
+    camera_qx: -0.005204711301
+    camera_qy: -0.546972678233
+    camera_qz: 0.027921389254
+    camera_qw: 0.836668510384
+    camera_size_x: 0.040
+    camera_size_y: 0.100
+    camera_size_z: 0.040
+    # Platform height is derived only after perception succeeds, so the
+    # observer does not invent a table surface while the marker is missing.
+    add_table: false

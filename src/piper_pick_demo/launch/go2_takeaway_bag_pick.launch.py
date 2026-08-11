@@ -46,17 +46,26 @@ def generate_launch_description():
         "return_to_zero_before_pick": LaunchConfiguration(
             "return_to_zero_before_pick"
         ),
+        "move_to_named_pregrasp": LaunchConfiguration(
+            "move_to_named_pregrasp"
+        ),
+        "robust_scene_setup": LaunchConfiguration(
+            "robust_scene_setup"
+        ),
         "zero_named_target": LaunchConfiguration("zero_named_target"),
         "use_perception_pose": LaunchConfiguration(
             "use_perception_pose"
         ),
         "perception_pose_semantics": "handle_center",
-        "bag_pose_topic": "/takeaway_perception/handle_pose_base",
+        "bag_pose_topic": LaunchConfiguration("bag_pose_topic"),
         "bag_pose_frame": "base_link",
         "bag_pose_timeout": LaunchConfiguration("bag_pose_timeout"),
         "bag_pose_max_age": LaunchConfiguration("bag_pose_max_age"),
         "perception_lift_height": LaunchConfiguration(
             "perception_lift_height"
+        ),
+        "perception_use_configured_lift_target": LaunchConfiguration(
+            "perception_use_configured_lift_target"
         ),
         "place_after_pick": LaunchConfiguration("place_after_pick"),
         "return_to_zero_after_pick": LaunchConfiguration(
@@ -119,6 +128,14 @@ def generate_launch_description():
             "return_to_zero_before_pick",
             default_value="true",
         ),
+        DeclareLaunchArgument(
+            "move_to_named_pregrasp",
+            default_value="true",
+        ),
+        DeclareLaunchArgument(
+            "robust_scene_setup",
+            default_value="false",
+        ),
         DeclareLaunchArgument("zero_named_target", default_value="zero"),
         DeclareLaunchArgument(
             "use_perception_pose",
@@ -131,7 +148,15 @@ def generate_launch_description():
         DeclareLaunchArgument("bag_pose_timeout", default_value="20.0"),
         DeclareLaunchArgument("bag_pose_max_age", default_value="1.0"),
         DeclareLaunchArgument(
+            "bag_pose_topic",
+            default_value="/takeaway_perception/handle_pose_base",
+        ),
+        DeclareLaunchArgument(
             "perception_lift_height", default_value="0.12"
+        ),
+        DeclareLaunchArgument(
+            "perception_use_configured_lift_target",
+            default_value="false",
         ),
         DeclareLaunchArgument("place_after_pick", default_value="true"),
         DeclareLaunchArgument(

@@ -15,8 +15,9 @@ Ctrl+C is not an emergency stop.  Never remove power from an unsupported arm.
 - `launch/piper_real_system.launch.py`: physical driver, trajectory bridge,
   robot state publisher, MoveIt, and optional RViz.  Driver auto-enable is
   forced off and the bridge starts locked.
-- `config/takeaway_bag_pick_real.yaml`: measured-frame physical parameters and
-  deliberately reduced motion scaling.
+- `config/takeaway_bag_pick_real.yaml`: the canonical physical workspace,
+  active-observation scan, grasp geometry, and motion profile shared by all
+  real takeaway-bag entry points.
 - `launch/takeaway_bag_pick_real.launch.py`: stage-gated physical task; it
   contains no Gazebo actions.
 - `piper/real_trajectory_bridge.py`: real feedback republisher and guarded

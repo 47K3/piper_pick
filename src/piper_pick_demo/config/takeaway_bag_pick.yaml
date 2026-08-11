@@ -18,7 +18,7 @@ pick_takeaway_bag:
     workspace_min_x: -0.55
     workspace_min_y: -0.55
     workspace_min_z: -0.10
-    workspace_max_x: 0.70
+    workspace_max_x: 0.90
     workspace_max_y: 0.55
     workspace_max_z: 0.75
 
@@ -77,6 +77,12 @@ pick_takeaway_bag:
     # Retiming factors applied only to the post-grasp Cartesian lift.
     lift_velocity_scaling_factor: 0.10
     lift_acceleration_scaling_factor: 0.01
+    # At the far edge, a full vertical lift can terminate at the shoulder /
+    # elbow reach boundary. First clear the table vertically, then retract the
+    # TCP radially while completing the lift.
+    lift_clearance_before_retract: 0.05
+    lift_max_tcp_radius: 0.62
+    lift_retract_segments: 3
 
     # The Go2 wrapper enables the complete pick-place-home cycle. Coordinates
     # are relative to Piper base_link; the side-platform top is 0.14 m below it.
@@ -122,7 +128,10 @@ pick_takeaway_bag:
     place_retreat_distance: 0.03
     place_retreat_steps: 3
 
-    gripper_open: 0.035
+    # Simulation retains its existing 70 mm opening at both stages.  The
+    # physical profile overrides these independently with 40/60 mm.
+    gripper_pregrasp_open: 0.035
+    gripper_release_open: 0.035
     gripper_open_velocity_scale: 0.03
     gripper_acceleration_scale: 0.01
     gripper_force: 8.0

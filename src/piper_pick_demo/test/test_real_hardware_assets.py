@@ -109,19 +109,29 @@ def test_real_task_has_no_gazebo_actions_and_requires_acknowledgement():
     assert "MOVE_REAL_PIPER_PICK_TEST" in source
     assert "MOVE_REAL_PIPER_FULL_PICK_PLACE" in source
     assert 'stage not in {"pick_lift_return", "full"}' in source
+    assert '"bag_yaw", default_value="-1.57079632679"' in source
+    assert (
+        '"perception_pose_semantics", default_value="handle_apex"'
+        in source
+    )
+    assert '"bag_origin", "handle_center", "handle_apex"' in source
 
 
 def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
-    config = yaml.safe_load(
+    global_config = yaml.safe_load(
         _read("config/takeaway_bag_pick_real.yaml")
-    )["pick_takeaway_bag"]["ros__parameters"]
+    )
+    config = global_config["pick_takeaway_bag"]["ros__parameters"]
     assert config["use_sim_time"] is False
     assert config["gripper_force_backend"] == "piper_joint_command"
     assert config["use_gazebo_grasp_lock"] is False
     assert config["return_to_grasp_before_release"] is True
-    assert config["retreat_after_pick_only"] is True
-    assert 0.0 < config["arm_velocity_scaling_factor"] <= 0.03
-    assert 0.0 < config["carry_velocity_scaling_factor"] <= 0.02
+    assert config["retreat_after_pick_only"] is False
+    assert 0.0 < config["arm_velocity_scaling_factor"] <= 0.045
+    assert 0.0 < config["carry_velocity_scaling_factor"] <= 0.03
+    assert config["arm_acceleration_scaling_factor"] <= 0.0075
+    assert config["lift_velocity_scaling_factor"] <= 0.03
+    assert config["lift_acceleration_scaling_factor"] <= 0.003
     assert config["lift_target_bag_ground_z"] == 0.05
     assert 0.5 <= config["gripper_force"] <= 3.0
     assert config["place_retreat_distance"] == 0.03
@@ -129,6 +139,47 @@ def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
     assert config["move_to_named_pregrasp"] is False
     assert config["pregrasp_joint2_offset"] == -0.10
     assert config["pregrasp_joint5_offset"] == 0.10
+    assert config["perception_pose_semantics"] == "handle_apex"
+    assert config["workspace_min_z"] == -0.35
+    assert config["derive_pickup_platform_z_from_perception"] is True
+    assert config["grasp_pitch"] == 1.50
+    assert config["reference_bag_yaw"] == -1.57079632679
+    assert config["grasp_target_semantics"] == "aruco_relative_tcp"
+    assert config["aruco_marker_to_handle_quaternion"] == [
+        0.7071067812, 0.0, 0.0, 0.7071067812
+    ]
+    assert config["aruco_tcp_offset_from_handle_xyz"] == [
+        0.0, 0.010, 0.0155
+    ]
+    assert config["approach_distance"] == 0.0
+    assert config["inner_finger_gap_bias"] == 0.005
+    assert config["supervised_insertion"] is False
+    assert config["supervised_close_confirmation"] is False
+    assert config["autonomous_cartesian_insertion_enabled"] is False
+    assert config["alignment_only_grasp"] is False
+    assert config["direct_grasp_without_cartesian_alignment"] is True
+    assert config["use_adaptive_insertion_depth"] is False
+    assert config["adaptive_insertion_depth_topic"] == (
+        "/piper_active_observation/insertion_depth"
+    )
+    assert "adaptive_minimum_insertion_depths" not in config
+    assert config["minimum_grasp_insertion_depth"] == 0.0
+    assert config["insertion_fallback_step"] == 0.002
+    assert config["cartesian_insertion_required_fraction"] == 1.0
+    assert config["hold_after_lift_seconds"] == 10.0
+    assert config["attach_moveit_object"] is False
+    pick_input = global_config["takeaway_pick_input"]["ros__parameters"]
+    assert pick_input["workspace_min"] == [-0.55, -0.55, -0.35]
+    assert pick_input["workspace_max"] == [0.90, 0.55, 0.65]
+    observer = global_config[
+        "piper_active_observation"
+    ]["ros__parameters"]
+    assert observer["velocity_scaling_factor"] == 0.045
+    assert observer["acceleration_scaling_factor"] == 0.0075
+    assert observer["insertion_depth_topic"] == (
+        config["adaptive_insertion_depth_topic"]
+    )
+    assert "waypoint_insertion_depths" not in observer
     assert abs(
         config["pregrasp_joint2_offset"] +
         config["pregrasp_joint5_offset"]
@@ -253,9 +304,114 @@ def test_safe_park_matches_safe_disable_target():
     assert '<joint name="joint5" value="0.35"/>' in srdf
 
 
+def test_vertical_carry_policy_dynamically_uses_compact_taught_reference():
+    global_config = yaml.safe_load(
+        _read("config/takeaway_bag_pick_real.yaml")
+    )
+    config = global_config[
+        "takeaway_transport_stabilizer"
+    ]["ros__parameters"]
+    expected = [
+        0.014897176,
+        0.300909000,
+        -0.670181036,
+        0.000000000,
+        0.200658332,
+        1.569715784,
+    ]
+    assert config["carry_pose_named_target"] == "takeaway_bag_carry"
+    assert config["carry_pose_joints"] == expected
+    pick = global_config["pick_takeaway_bag"]["ros__parameters"]
+    assert pick["preset_carry_after_grasp"] is True
+    assert pick["dynamic_carry_target_selection"] is True
+    assert pick["direct_carry_after_grasp"] is False
+    assert "preserve_grasp_wrist_during_direct_carry" not in pick
+    assert pick["carry_pose_joints"] == expected
+    assert pick["max_carry_wrist_rotation"] == 0.75
+    assert pick["dynamic_carry_yaw_search_range"] == 0.80
+    assert pick["dynamic_carry_yaw_search_step"] == 0.20
+    assert pick["dynamic_carry_ik_timeout"] == 0.25
+    assert pick["dynamic_carry_min_joint_limit_margin"] == 0.10
+    assert pick["dynamic_carry_max_total_joint_motion"] == 5.0
+    assert pick["dynamic_carry_max_joint6_velocity"] == 0.10
+    assert pick["dynamic_carry_max_joint6_acceleration"] == 0.65
+    assert pick["dynamic_carry_max_tcp_radius"] == 0.23
+    assert pick["dynamic_carry_min_tcp_z"] == 0.40
+    assert pick["dynamic_carry_max_tcp_z"] == 0.46
+    assert pick["dynamic_carry_settle_seconds"] == 1.0
+    assert pick["preset_carry_max_orientation_deviation"] == 0.30
+    assert pick["preset_carry_allow_vertical_axis_rotation"] is True
+    assert pick["preset_carry_max_vertical_tilt"] == 0.30
+    assert pick["direct_carry_retract_distance"] == 0.16
+    assert pick["direct_carry_target_tcp_z"] == 0.50
+    assert pick["direct_carry_cartesian_required_fraction"] == 1.0
+    assert pick["direct_carry_max_orientation_deviation"] <= 0.05
+    assert pick["direct_carry_max_vertical_tilt"] <= 0.10
+
+    srdf_path = (
+        REPOSITORY_ROOT
+        / "src/piper_moveit/piper_with_gripper_moveit/config/piper.srdf"
+    )
+    root = ElementTree.parse(srdf_path).getroot()
+    state = root.find(
+        "./group_state[@name='takeaway_bag_carry'][@group='arm']"
+    )
+    assert state is not None
+    values = {
+        joint.get("name"): float(joint.get("value"))
+        for joint in state.findall("joint")
+    }
+    assert [values[f"joint{index}"] for index in range(1, 7)] == expected
+
+    physical_limits = [
+        (-2.6179, 2.6179),
+        (0.0, 3.14),
+        (-2.967, 0.0),
+        (-1.745, 1.745),
+        (-1.22, 1.22),
+        (-2.09439, 2.09439),
+    ]
+    assert all(
+        lower < value < upper
+        for value, (lower, upper) in zip(expected, physical_limits)
+    )
+
+    source = _read("src/pick_by_xyz.cpp")
+    assert '"direct_carry_after_grasp"' in source
+    assert '"preset_carry_after_grasp"' in source
+    assert '"dynamic_carry_target_selection"' in source
+    assert '"carry_pose_joints"' in source
+    assert '"preset_carry_allow_vertical_axis_rotation"' in source
+    assert "allow_vertical_axis_rotation" in source
+    assert "!allow_vertical_axis_rotation" in source
+    assert "Preplanning the collision-checked taught carry target" in source
+    assert "Preset carry motion failed after closure" in source
+    assert '"direct_carry_retract_distance"' in source
+    assert '"direct_carry_target_tcp_z"' in source
+    assert '"direct_carry_cartesian_required_fraction"' in source
+    assert '"direct_carry_max_orientation_deviation"' in source
+    assert '"direct_carry_max_vertical_tilt"' in source
+    assert "planCartesian" in source
+    assert "trajectoryPreservesVerticalGripper" in source
+    assert "planDynamicVerticalCarry" in source
+    assert "verticalCarryOrientation" in source
+    assert "evaluateCarryTrajectory" in source
+    assert "No exact-vertical dynamic carry candidate" in source
+    assert "before a separate mobile-base" in source
+    assert "safety controller may consider walking" in source
+    assert '"~/carry_status"' in source
+    assert '"ARM_CARRY_READY"' in source
+    assert "requires_independent_mobile_base_safety_interlock" in source
+    assert "captured grasp quaternion is fixed" in source
+    assert "same vertical TCP orientation" in source
+    assert "Direct carry motion failed after closure" in source
+    assert "the latched gripper hold and stopping the task" in source
+    assert "transform.rotation()(2, 1)" in source
+
+
 def test_real_pick_failure_preserves_hold_and_pick_stage_lowers_first():
     source = _read("src/pick_by_xyz.cpp")
-    assert "Preserving the latched PiPER gripper hold" in source
+    assert "Preserving the latched PiPER gripper hold until" in source
     assert "return_to_grasp_before_release" in source
     assert "retreat_after_pick_only" in source
     assert "force_manager.stopEffort(return_code == 0)" in source
@@ -264,6 +420,55 @@ def test_real_pick_failure_preserves_hold_and_pick_stage_lowers_first():
     assert "pregrasp_joint_offsets" in source
     assert "if (move_to_named_pregrasp)" in source
     assert '"approach directly from the current arm state."' in source
+
+
+def test_real_pick_locks_release_to_pregrasp_opening():
+    source = _read("src/pick_by_xyz.cpp")
+    config = yaml.safe_load(_read("config/takeaway_bag_pick_real.yaml"))[
+        "pick_takeaway_bag"
+    ]["ros__parameters"]
+
+    assert config["gripper_pregrasp_open"] == 0.020
+    assert config["gripper_release_open"] == 0.020
+    assert config["grasp_insertion_depth"] == 0.0
+    assert config["grasp_target_semantics"] == "aruco_relative_tcp"
+    assert config["direct_grasp_without_cartesian_alignment"] is True
+    assert config["approach_distance"] == 0.0
+    assert config["retreat_after_pick_only"] is False
+    assert config["finger_thickness"] == 0.0265
+    assert config["minimum_gap_clearance"] == 0.005
+    assert config["inner_finger_gap_bias"] == 0.005
+    assert config["supervised_insertion"] is False
+    assert config["supervised_close_confirmation"] is False
+    assert "require_adaptive_insertion_depth" in source
+    assert "observation waypoint %d" in source
+    assert "insertionDepthCandidates" in source
+    assert "Executing strict Cartesian alignment" in source
+    assert "Planning directly to the final TCP close target" in source
+    assert "without a Cartesian retraction stage" in source
+    assert "only a complete path is executable" in source
+    assert "rebaseDownstreamPoses" in source
+    assert "Automatic continuous Cartesian insertion is disabled" in source
+    assert "gripper_open" not in config
+    assert '"gripper_pregrasp_open"' in source
+    assert '"gripper_release_open"' in source
+    assert "gripper_pregrasp_open <= 0.0" in source
+    assert (
+        "gripper_release_open - gripper_pregrasp_open" in source
+    )
+    assert (
+        "if (!setGripperPosition(\n"
+        "            gripper,\n"
+        "            gripper_pregrasp_open," in source
+    )
+    release_section = source[source.index(
+        '"12. Atomically handing gripper hold'
+    ):]
+    assert (
+        "if (!setGripperPosition(\n"
+        "            gripper,\n"
+        "            gripper_pregrasp_open," in release_section
+    )
 
 
 def test_perception_can_derive_variable_pickup_platform_height():
@@ -278,12 +483,14 @@ def test_perception_can_derive_variable_pickup_platform_height():
     assert "lift_pitch_offset" in source
     assert "Cartesian lift was incomplete" in source
     assert "compute_ik_client" in source
-    assert config["lift_pitch_offset"] == -0.10
+    assert config["lift_pitch_offset"] == 0.0
 
 
-def test_bridge_blocks_gripper_goals_while_hold_is_latched():
+def test_bridge_atomically_hands_hold_to_validated_gripper_trajectory():
     source = (
         REPOSITORY_ROOT / "src/piper/piper/real_trajectory_bridge.py"
     ).read_text(encoding="utf-8")
     assert "group == 'gripper' and self._gripper_hold_enabled" in source
+    assert "atomic_gripper_handoff = True" in source
+    assert "intermediate overshoot is forbidden" in source
     assert "the gripper was NOT opened" in source

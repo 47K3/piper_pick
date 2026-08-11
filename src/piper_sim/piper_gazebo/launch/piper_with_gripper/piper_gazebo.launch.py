@@ -32,6 +32,7 @@ def generate_launch_description():
     robot_z = LaunchConfiguration("robot_z")
     robot_yaw = LaunchConfiguration("robot_yaw")
     use_gui = LaunchConfiguration("use_gui")
+    world = LaunchConfiguration("world")
 
     pkg_share = FindPackageShare(package=package_name).find(package_name) 
     urdf_model_path = os.path.join(pkg_share, f'urdf/{urdf_name}')
@@ -39,12 +40,12 @@ def generate_launch_description():
     # Start Gazebo Classic with or without the graphical client.  The
     # headless path is used by repeatable perception/planning experiments.
     start_gazebo_cmd = ExecuteProcess(
-        cmd=['gazebo', '--verbose','-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
+        cmd=['gazebo', world, '--verbose', '-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
         output='screen',
         condition=IfCondition(use_gui),
     )
     start_gazebo_headless_cmd = ExecuteProcess(
-        cmd=['gzserver', '--verbose', '-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
+        cmd=['gzserver', world, '--verbose', '-s', 'libgazebo_ros_init.so', '-s', 'libgazebo_ros_factory.so'],
         output='screen',
         condition=UnlessCondition(use_gui),
     )
@@ -94,27 +95,47 @@ def generate_launch_description():
         output='screen')
 
     # 关节状态发布器
-    load_joint_state_controller = ExecuteProcess(
-        cmd=['ros2', 'control', 'load_controller', '--set-state', 'active',
-             'joint_state_broadcaster'],
+    load_joint_state_controller = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'joint_state_broadcaster',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '30',
+        ],
         output='screen'
     )
 
-    load_joint_trajectory_controller = ExecuteProcess(
-        cmd=['ros2', 'control', 'load_controller', '--set-state', 'active', 
-             'arm_controller'],
+    load_joint_trajectory_controller = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'arm_controller',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '30',
+        ],
         output='screen'
         )
 
-    load_gripper_trajectory_controller = ExecuteProcess(
-        cmd=['ros2', 'control', 'load_controller', '--set-state', 'active', 
-             'gripper_controller'],
+    load_gripper_trajectory_controller = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'gripper_controller',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '30',
+        ],
         output='screen'
         )
-    
-    load_gripper8_trajectory_controller = ExecuteProcess(
-        cmd=['ros2', 'control', 'load_controller', '--set-state', 'active', 
-             'gripper8_controller'],
+
+    load_gripper8_trajectory_controller = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'gripper8_controller',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '30',
+        ],
         output='screen'
         )
 
@@ -149,6 +170,10 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("robot_z", default_value="0.0"))
     ld.add_action(DeclareLaunchArgument("robot_yaw", default_value="0.0"))
     ld.add_action(DeclareLaunchArgument("use_gui", default_value="true"))
+    ld.add_action(DeclareLaunchArgument(
+        "world",
+        default_value="/opt/ros/humble/share/gazebo_ros/worlds/empty.world",
+    ))
     ld.add_action(close_evt1)
     ld.add_action(close_evt2)
     ld.add_action(node_gripper_mirror_controller)

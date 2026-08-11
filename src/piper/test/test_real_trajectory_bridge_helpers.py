@@ -11,6 +11,7 @@ from piper.real_trajectory_bridge import RealTrajectoryBridge
 from piper.real_trajectory_bridge import gripper_settle_tolerance
 from piper.real_trajectory_bridge import interpolate_positions
 from piper.real_trajectory_bridge import max_abs_error
+from piper.real_trajectory_bridge import monotonic_gripper_path
 from piper.real_trajectory_bridge import positions_within_limits
 from piper.real_trajectory_bridge import speed_within_limit
 
@@ -53,6 +54,13 @@ def test_only_max_open_gripper_target_uses_saturation_tolerance():
     assert gripper_settle_tolerance(0.039, 0.004, 0.007) == 0.007
     assert gripper_settle_tolerance(0.039916, 0.004, 0.007) == 0.007
     assert gripper_settle_tolerance(0.040, 0.004, 0.007) == 0.007
+
+
+def test_gripper_path_must_reach_target_without_overshoot_or_reversal():
+    assert monotonic_gripper_path(0.005, [0.005, 0.015, 0.030])
+    assert monotonic_gripper_path(0.030, [0.025, 0.010, 0.005])
+    assert not monotonic_gripper_path(0.005, [0.020, 0.040, 0.030])
+    assert not monotonic_gripper_path(0.030, [0.020, 0.025, 0.005])
 
 
 class _SingleArgumentLogger:
@@ -113,4 +121,22 @@ def test_goal_callback_logs_rejected_trajectory_without_crashing():
     assert response == GoalResponse.REJECT
     assert bridge.logger.errors == [
         'Rejected gripper goal: Bridge is locked or feedback/status is unsafe.'
+    ]
+
+
+def test_goal_callback_atomically_clears_latched_gripper_hold():
+    bridge = _GoalCallbackHarness(valid=True)
+    bridge._gripper_hold_enabled = True
+    request = type('Request', (), {'trajectory': object()})()
+
+    response = RealTrajectoryBridge._goal_callback(
+        bridge, request, 'gripper'
+    )
+
+    assert response == GoalResponse.ACCEPT
+    assert bridge._active_group == 'gripper'
+    assert bridge._gripper_hold_enabled is False
+    assert bridge.logger.warnings == [
+        'Accepted physical gripper trajectory with atomic handoff from the '
+        'latched grasp hold.'
     ]

@@ -11,6 +11,7 @@ import time
 from geometry_msgs.msg import PoseStamped
 import rclpy
 from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy
@@ -19,6 +20,7 @@ from rclpy.qos import ReliabilityPolicy
 from rclpy.time import Time
 from std_msgs.msg import Float64MultiArray
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 from tf2_geometry_msgs import do_transform_pose
 from tf2_ros import Buffer
 from tf2_ros import TransformException
@@ -174,6 +176,7 @@ class ArucoHandlePoseNode(Node):
         self.position_std = math.inf
         self.yaw_std = math.inf
         self.last_log_monotonic = 0.0
+        self.filter_reset_count = 0
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -214,6 +217,7 @@ class ArucoHandlePoseNode(Node):
         self.create_subscription(
             PoseStamped, self.input_pose_topic, self.on_pose, reliable
         )
+        self.create_service(Trigger, '~/reset_filter', self.reset_filter)
         self.create_timer(0.2, self.publish_status)
         self.get_logger().info(
             f'Waiting for marker {self.marker_id} on '
@@ -260,6 +264,20 @@ class ArucoHandlePoseNode(Node):
         message = Float64MultiArray()
         message.data = list(pose_values(pose))
         return message
+
+    def reset_filter(self, _request, response):
+        self.samples.clear()
+        self.last_raw_base_tuple = None
+        self.last_stable_pose = None
+        self.position_std = math.inf
+        self.yaw_std = math.inf
+        self.last_status = 'filter_reset_waiting_for_fresh_samples'
+        self.filter_reset_count += 1
+        response.success = True
+        response.message = (
+            'Stable handle filter cleared; collecting fresh samples.'
+        )
+        return response
 
     def on_pose(self, message):
         self.last_message_monotonic = time.monotonic()
@@ -414,9 +432,10 @@ class ArucoHandlePoseNode(Node):
             'marker_to_handle_configured': (
                 self.marker_to_handle_configured
             ),
-            'target_semantics': 'handle_center',
+            'target_semantics': 'handle_apex',
             'target_frame': self.target_frame,
             'sample_count': len(self.samples),
+            'filter_reset_count': self.filter_reset_count,
             'position_std_m': (
                 None if not math.isfinite(self.position_std)
                 else round(self.position_std, 6)
@@ -455,8 +474,14 @@ def main(args=None):
     executor.add_node(node)
     try:
         executor.spin()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception:
+        # ROS 2 Humble may invalidate the context just before the executor
+        # observes SIGINT, yielding RCLError instead of ExternalShutdownException.
+        # Suppress only that shutdown race; real runtime failures still escape.
+        if rclpy.ok():
+            raise
     finally:
         try:
             executor.shutdown()

@@ -90,6 +90,10 @@ class Go2SceneAssetTests(unittest.TestCase):
             PACKAGE_ROOT / "launch/takeaway_bag_pick.launch.py",
             PACKAGE_ROOT / "launch/go2_piper_gazebo.launch.py",
             PACKAGE_ROOT / "launch/go2_takeaway_bag_pick.launch.py",
+            PACKAGE_ROOT
+            / "launch/go2_wide_active_observation_scene.launch.py",
+            PACKAGE_ROOT
+            / "launch/go2_wide_active_observation_pick.launch.py",
             REPOSITORY_ROOT
             / "src/piper_sim/piper_gazebo/launch/piper_with_gripper"
             / "piper_gazebo.launch.py",
@@ -100,6 +104,144 @@ class Go2SceneAssetTests(unittest.TestCase):
                 launch_file.read_text(encoding="utf-8"),
                 filename=str(launch_file),
             )
+
+    def test_wide_active_observation_pick_is_visual_and_reproducible(self):
+        launch_source = _read(
+            "launch/go2_wide_active_observation_pick.launch.py"
+        )
+        self.assertIn("'randomize_bag_pose': 'true'", launch_source)
+        self.assertIn("'randomize_platform_height': 'true'", launch_source)
+        self.assertIn("'use_perception_pose': 'true'", launch_source)
+        self.assertIn(
+            "'bag_pose_topic': "
+            "'/piper_active_observation/target'",
+            launch_source,
+        )
+        self.assertIn(
+            "'perception_use_configured_lift_target': 'true'",
+            launch_source,
+        )
+        self.assertIn("'robust_scene_setup': 'true'", launch_source)
+        self.assertIn(
+            "'return_to_zero_before_pick': 'false'", launch_source
+        )
+        self.assertIn(
+            "'move_to_named_pregrasp': 'false'", launch_source
+        )
+        self.assertIn("'random_bag_x_min': '0.45'", launch_source)
+        self.assertIn("'random_bag_x_max': '0.64'", launch_source)
+        self.assertIn("'random_bag_y_min': '-0.10'", launch_source)
+        self.assertIn("'random_bag_y_max': '0.10'", launch_source)
+        self.assertIn(
+            "'random_platform_height_min': '0.36'", launch_source
+        )
+        self.assertIn(
+            "'random_platform_height_max': '0.52'", launch_source
+        )
+        self.assertIn("executable='active_observation'", launch_source)
+        self.assertIn(
+            "executable='sim_active_observation_starter.py'",
+            launch_source,
+        )
+
+        configuration = yaml.safe_load(
+            _read("config/active_observation_wide_go2_sim.yaml")
+        )
+        observer = configuration[
+            "piper_active_observation"
+        ]["ros__parameters"]
+        waypoints = observer["scan_waypoints"]
+        self.assertEqual(len(waypoints), 17 * 6)
+        self.assertEqual(min(waypoints[0::6]), -0.90)
+        self.assertEqual(max(waypoints[0::6]), 0.90)
+        self.assertEqual(min(waypoints[4::6]), -0.55)
+        self.assertEqual(max(waypoints[4::6]), 0.95)
+        self.assertEqual(waypoints[-6:], observer["safe_park_joints"])
+        self.assertEqual(observer["waypoint_dwell_seconds"], 4.0)
+        self.assertNotIn("marker_settle_seconds", observer)
+        self.assertLessEqual(observer["velocity_scaling_factor"], 0.06)
+
+        starter = _read("scripts/sim_active_observation_starter.py")
+        ast.parse(starter)
+        self.assertIn("FollowJointTrajectory", starter)
+        self.assertIn("JointState", starter)
+        self.assertIn("WIDE_GO2_STARTER reached safe_park", starter)
+        self.assertIn("_wait_for_measured_safe_park", starter)
+        self.assertIn("lost DDS response", starter)
+        self.assertIn("self.start_client.call_async", starter)
+        self.assertIn("node.wait_for_scene()", starter)
+        self.assertIn("node.notify_scene_arm_parked()", starter)
+        self.assertLess(
+            starter.index("node.move_to_safe_park()"),
+            starter.index("node.notify_scene_arm_parked()"),
+        )
+        self.assertLess(
+            starter.index("node.notify_scene_arm_parked()"),
+            starter.index("node.wait_for_scene()"),
+        )
+        self.assertIn("scene_ready_service", starter)
+
+        scene_manager = _read("scripts/sim_random_scene_manager.py")
+        ast.parse(scene_manager)
+        self.assertIn("GetModelList", scene_manager)
+        self.assertIn("ModelStates", scene_manager)
+        self.assertIn("'/model_states'", scene_manager)
+        self.assertIn("remove_pending_request", scene_manager)
+        self.assertIn("WIDE_GO2_SCENE", scene_manager)
+        self.assertIn("delete_absence_samples", scene_manager)
+        self.assertIn("bag_spawn_clearance", scene_manager)
+        self.assertIn("_wait_for_valid_state", scene_manager)
+        self.assertIn("refusing to expose an invalid scene", scene_manager)
+        self.assertIn("_wait_for_arm_parked", scene_manager)
+        self.assertIn("ARM_PARKED", scene_manager)
+        self.assertIn("self._delete(self.bag_name)", scene_manager)
+        self.assertLess(
+            scene_manager.index("self._delete(self.bag_name)"),
+            scene_manager.index("bag_spawn_pose = list(self.bag_pose)"),
+        )
+
+        base_scene = _read("launch/go2_piper_gazebo.launch.py")
+        self.assertIn('"spawn_pickup_platform"', base_scene)
+        self.assertIn("condition=IfCondition(", base_scene)
+        wide_scene = _read(
+            "launch/go2_wide_active_observation_scene.launch.py"
+        )
+        self.assertIn("'spawn_pickup_platform': 'false'", wide_scene)
+
+        starter_parameters = configuration[
+            "sim_active_observation_starter"
+        ]["ros__parameters"]
+        self.assertEqual(
+            starter_parameters["scene_ready_service"],
+            "/piper_wide_scene/ready",
+        )
+
+    def test_visual_pick_can_keep_fixed_world_lift_target(self):
+        source = _read("src/pick_by_xyz.cpp")
+        self.assertIn(
+            '"perception_use_configured_lift_target"',
+            source,
+        )
+        self.assertIn(
+            "Using configured bag-bottom lift target",
+            source,
+        )
+        launch_source = _read("launch/takeaway_bag_pick.launch.py")
+        self.assertIn(
+            '"perception_use_configured_lift_target": (',
+            launch_source,
+        )
+        configuration = yaml.safe_load(
+            _read("config/takeaway_bag_pick.yaml")
+        )["pick_takeaway_bag"]["ros__parameters"]
+        self.assertEqual(
+            configuration["lift_clearance_before_retract"],
+            0.05,
+        )
+        self.assertEqual(configuration["lift_max_tcp_radius"], 0.62)
+        self.assertEqual(configuration["lift_retract_segments"], 3)
+        self.assertIn("use_retracting_lift", source)
+        self.assertIn('"Retracting lift"', source)
 
     def test_scene_models_are_static_and_well_formed(self):
         for model_path in (
@@ -414,6 +556,20 @@ class Go2SceneAssetTests(unittest.TestCase):
         self.assertIn("os.path.dirname(go2_share)", source)
         self.assertIn('os.path.join(demo_share, "models")', source)
         self.assertIn('"/usr/share/gazebo-11/models"', source)
+        self.assertIn('"worlds",', source)
+        self.assertIn('"go2_piper.world"', source)
+
+        world = ElementTree.parse(
+            PACKAGE_ROOT / "worlds/go2_piper.world"
+        ).getroot().find("world")
+        state_plugin = world.find(
+            "./plugin[@filename='libgazebo_ros_state.so']"
+        )
+        self.assertIsNotNone(state_plugin)
+        self.assertGreaterEqual(
+            float(state_plugin.findtext("update_rate")),
+            10.0,
+        )
 
     def test_scene_and_pick_launches_use_the_same_mount_height(self):
         scene_height = _mount_height_constant(
@@ -695,6 +851,19 @@ class Go2SceneAssetTests(unittest.TestCase):
             PACKAGE_ROOT / "src/pick_by_xyz.cpp"
         ).read_text(encoding="utf-8")
         self.assertIn("arm.setWorkspace(", picker_source)
+        self.assertIn('"workspace_max_x", 0.90', picker_source)
+        picker_config = yaml.safe_load(
+            (PACKAGE_ROOT / "config/takeaway_bag_pick.yaml").read_text(
+                encoding="utf-8"
+            )
+        )["pick_takeaway_bag"]["ros__parameters"]
+        real_picker_config = yaml.safe_load(
+            (
+                PACKAGE_ROOT / "config/takeaway_bag_pick_real.yaml"
+            ).read_text(encoding="utf-8")
+        )["pick_takeaway_bag"]["ros__parameters"]
+        self.assertEqual(picker_config["workspace_max_x"], 0.90)
+        self.assertEqual(real_picker_config["workspace_max_x"], 0.90)
         self.assertIn(
             "applyMountedSceneCollisionGeometry(",
             picker_source,
@@ -715,7 +884,7 @@ class Go2SceneAssetTests(unittest.TestCase):
             "Raising joint5 after lift before rotation",
             "joint5-shaped side-platform centre high target",
             "preset release target",
-            "Releasing effort and restoring",
+            "Atomically handing gripper hold",
             "Retracting gripper from front to back",
             "Returning arm to final named target",
         ]

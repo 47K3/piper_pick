@@ -55,11 +55,20 @@ def rotate_vector(quaternion, vector):
     )
 
 
-def marker_pose_from_camera(camera_position, camera_quaternion, distance):
-    """Place marker +Z toward the camera along its optical +Z ray."""
-    if not math.isfinite(distance) or distance <= 0.0:
-        raise ValueError('Marker distance must be finite and positive.')
-    offset = rotate_vector(camera_quaternion, (0.0, 0.0, distance))
+def marker_pose_from_camera_offset(
+    camera_position,
+    camera_quaternion,
+    optical_offset,
+):
+    """Place a camera-facing marker at an optical-frame XYZ offset."""
+    offset_values = tuple(float(value) for value in optical_offset)
+    if len(offset_values) != 3 or not all(
+        math.isfinite(value) for value in offset_values
+    ):
+        raise ValueError('Marker optical offset must contain 3 finite values.')
+    if offset_values[2] <= 0.0:
+        raise ValueError('Marker optical Z must be positive.')
+    offset = rotate_vector(camera_quaternion, offset_values)
     position = tuple(
         float(origin) + delta
         for origin, delta in zip(camera_position, offset)
@@ -70,6 +79,17 @@ def marker_pose_from_camera(camera_position, camera_quaternion, distance):
         (1.0, 0.0, 0.0, 0.0),
     )
     return position, orientation
+
+
+def marker_pose_from_camera(camera_position, camera_quaternion, distance):
+    """Place marker +Z toward the camera along its optical +Z ray."""
+    if not math.isfinite(distance) or distance <= 0.0:
+        raise ValueError('Marker distance must be finite and positive.')
+    return marker_pose_from_camera_offset(
+        camera_position,
+        camera_quaternion,
+        (0.0, 0.0, distance),
+    )
 
 
 def marker_model_xml(total_size, script_uri, texture_uri):

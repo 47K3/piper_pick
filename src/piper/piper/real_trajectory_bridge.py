@@ -149,6 +149,39 @@ def gripper_settle_tolerance(
     return float(nominal_tolerance)
 
 
+def monotonic_gripper_path(
+    current: float,
+    planned: Iterable[float],
+    numerical_tolerance: float = 1.0e-6,
+) -> bool:
+    """Reject gripper paths that overshoot and return to their final target."""
+    start = float(current)
+    values = tuple(float(value) for value in planned)
+    tolerance = float(numerical_tolerance)
+    if (
+        not values
+        or not finite_values((start, tolerance, *values))
+        or tolerance < 0.0
+    ):
+        return False
+
+    target = values[-1]
+    previous = start
+    if target > start + tolerance:
+        for value in values:
+            if value < previous - tolerance or value > target + tolerance:
+                return False
+            previous = value
+        return True
+    if target < start - tolerance:
+        for value in values:
+            if value > previous + tolerance or value < target - tolerance:
+                return False
+            previous = value
+        return True
+    return all(abs(value - target) <= tolerance for value in values)
+
+
 class RealTrajectoryBridge(Node):
     """Expose MoveIt trajectory actions while enforcing physical safeguards."""
 
@@ -600,6 +633,7 @@ class RealTrajectoryBridge(Node):
         valid, reason = self._validate_trajectory(
             request.trajectory, expected_names, group
         )
+        atomic_gripper_handoff = False
         with self._state_lock:
             if not self._can_execute_locked():
                 reason = 'Bridge is locked or feedback/status is unsafe.'
@@ -607,22 +641,30 @@ class RealTrajectoryBridge(Node):
             elif self._active_group is not None:
                 reason = f'{self._active_group} trajectory is already active.'
                 valid = False
-            elif group == 'gripper' and self._gripper_hold_enabled:
-                reason = (
-                    'Latched grasp hold is active; gripper trajectories are '
-                    'blocked.'
-                )
-                valid = False
             if valid:
+                if group == 'gripper' and self._gripper_hold_enabled:
+                    # Keep the final physical hold command active until a
+                    # fully validated position trajectory owns the action
+                    # slot.  Clearing the latch here avoids an uncontrolled
+                    # release gap and lets execution seed its limiter from
+                    # the measured finger position.
+                    self._gripper_hold_enabled = False
+                    atomic_gripper_handoff = True
                 self._active_group = group
         if not valid:
             self.get_logger().error(
                 f'Rejected {group} goal: {reason}'
             )
             return GoalResponse.REJECT
-        self.get_logger().warning(
-            f'Accepted physical {group} trajectory.'
-        )
+        if atomic_gripper_handoff:
+            self.get_logger().warning(
+                'Accepted physical gripper trajectory with atomic handoff '
+                'from the latched grasp hold.'
+            )
+        else:
+            self.get_logger().warning(
+                f'Accepted physical {group} trajectory.'
+            )
         return GoalResponse.ACCEPT
 
     def _validate_trajectory(self, trajectory, expected_names, group):
@@ -636,6 +678,7 @@ class RealTrajectoryBridge(Node):
         previous_time = -1.0
         previous_positions = None
         first_positions = None
+        ordered_points = []
         for point_index, point in enumerate(trajectory.points):
             if len(point.positions) != len(names):
                 return False, 'A trajectory point has incomplete positions.'
@@ -681,6 +724,7 @@ class RealTrajectoryBridge(Node):
                     )
             if first_positions is None:
                 first_positions = ordered
+            ordered_points.append(ordered)
             previous_positions = ordered
             previous_time = point_time
 
@@ -691,6 +735,14 @@ class RealTrajectoryBridge(Node):
                 current = list(self._arm_positions)
             else:
                 current = [self._gripper_position]
+        if group == 'gripper' and not monotonic_gripper_path(
+            current[0],
+            (point[0] for point in ordered_points),
+        ):
+            return False, (
+                'Gripper trajectory must move monotonically to its final '
+                'target; intermediate overshoot is forbidden.'
+            )
         start_error = max_abs_error(first_positions, current)
         tolerance = (
             self.max_start_error
@@ -727,7 +779,16 @@ class RealTrajectoryBridge(Node):
             for point in trajectory.points
         ]
         start_time = time.monotonic()
-        last_command = list(points[0][1])
+        # Seed the per-cycle command limiter from measured hardware feedback,
+        # not from the trajectory's first point.  They are normally nearly
+        # identical, but an explicitly bounded recovery from a small encoder
+        # overshoot must still obey max_command_step on its first cycle.
+        with self._state_lock:
+            last_command = (
+                list(self._arm_positions)
+                if group == 'arm'
+                else [self._gripper_position]
+            )
         period = 1.0 / self.publish_rate_hz
 
         try:

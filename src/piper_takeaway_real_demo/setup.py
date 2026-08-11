@@ -39,6 +39,8 @@ setup(
         'console_scripts': [
             'takeaway_demo_coordinator = '
             'piper_takeaway_real_demo.coordinator:main',
+            'takeaway_record_real_experiment = '
+            'piper_takeaway_real_demo.real_bag_recorder:main',
         ],
     },
 )

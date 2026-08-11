@@ -204,6 +204,7 @@ def _launch_setup(
     platform_x = _finite_float(context, "platform_x")
     platform_y = _finite_float(context, "platform_y")
     manage_pickup_platform = _boolean(context, "manage_pickup_platform")
+    robust_scene_setup = _boolean(context, "robust_scene_setup")
     randomize_bag_pose = _boolean(context, "randomize_bag_pose")
     randomize_platform_height = _boolean(
         context,
@@ -212,6 +213,10 @@ def _launch_setup(
     return_to_zero_before_pick = _boolean(
         context,
         "return_to_zero_before_pick",
+    )
+    move_to_named_pregrasp = _boolean(
+        context,
+        "move_to_named_pregrasp",
     )
     use_perception_pose = _boolean(context, "use_perception_pose")
     perception_pose_semantics = LaunchConfiguration(
@@ -227,6 +232,9 @@ def _launch_setup(
     bag_pose_max_age = _finite_float(context, "bag_pose_max_age")
     perception_lift_height = _finite_float(
         context, "perception_lift_height"
+    )
+    perception_use_configured_lift_target = _boolean(
+        context, "perception_use_configured_lift_target"
     )
     zero_named_target = LaunchConfiguration(
         "zero_named_target"
@@ -385,6 +393,7 @@ def _launch_setup(
                 "platform_y": platform_y,
                 "platform_z": platform_collision_z,
                 "return_to_zero_before_pick": return_to_zero_before_pick,
+                "move_to_named_pregrasp": move_to_named_pregrasp,
                 "zero_named_target": zero_named_target,
                 "use_perception_pose": use_perception_pose,
                 "perception_pose_semantics": perception_pose_semantics,
@@ -393,6 +402,9 @@ def _launch_setup(
                 "bag_pose_timeout": bag_pose_timeout,
                 "bag_pose_max_age": bag_pose_max_age,
                 "perception_lift_height": perception_lift_height,
+                "perception_use_configured_lift_target": (
+                    perception_use_configured_lift_target
+                ),
                 "place_after_pick": place_after_pick,
                 "return_to_zero_after_pick": return_to_zero_after_pick,
                 "place_x": place_x,
@@ -410,6 +422,66 @@ def _launch_setup(
         ],
         output="screen",
     )
+
+    if robust_scene_setup:
+        if not manage_pickup_platform:
+            raise ValueError(
+                "robust_scene_setup requires manage_pickup_platform=true"
+            )
+        generated_platform_path = _write_platform_model(
+            platform_model_path,
+            platform_surface_world_z,
+        )
+        scene_manager = Node(
+            package="piper_pick_demo",
+            executable="sim_random_scene_manager.py",
+            name="sim_random_scene_manager",
+            parameters=[{
+                "bag_model_path": bag_model_path,
+                "platform_model_path": generated_platform_path,
+                "bag_pose": [bag_x, bag_y, bag_world_z, bag_yaw],
+                "platform_pose": [platform_x, platform_y, 0.0, 0.0],
+                "ready_service": "/piper_wide_scene/ready",
+                "status_topic": "/piper_wide_scene/status",
+                "service_timeout_seconds": 12.0,
+                "retry_delay_seconds": 1.0,
+                "poll_interval_seconds": 0.20,
+                "model_states_max_age_seconds": 1.0,
+                "delete_absence_samples": 5,
+                "delete_quiet_seconds": 1.0,
+                "platform_settle_seconds": 0.75,
+                "pose_stable_samples": 5,
+                "bag_settle_timeout_seconds": 10.0,
+                "bag_spawn_clearance": 0.03,
+                "platform_pose_tolerance": 0.005,
+                "bag_xy_tolerance": 0.025,
+                "bag_ground_z_tolerance": 0.015,
+                "bag_yaw_tolerance": 0.20,
+                "linear_velocity_tolerance": 0.02,
+                "angular_velocity_tolerance": 0.10,
+                "arm_park_timeout_seconds": 90.0,
+                "arm_parked_service": "/piper_wide_scene/arm_parked",
+                "max_attempts": 3,
+            }],
+            output="screen",
+        )
+        remove_platform_file_on_exit = RegisterEventHandler(
+            OnProcessExit(
+                target_action=scene_manager,
+                on_exit=[
+                    OpaqueFunction(
+                        function=_remove_generated_model,
+                        kwargs={"model_path": generated_platform_path},
+                    )
+                ],
+            )
+        )
+        return [
+            LogInfo(msg=pose_message),
+            remove_platform_file_on_exit,
+            scene_manager,
+            TimerAction(period=2.0, actions=[pick_bag]),
+        ]
 
     start_pick_after_spawn = RegisterEventHandler(
         OnProcessExit(
@@ -504,7 +576,9 @@ def generate_launch_description():
         "models",
         "pickup_platform.sdf",
     )
-    config_path = os.path.join(package_share, "config", "takeaway_bag_pick.yaml")
+    config_path = os.path.join(
+        package_share, "config", "takeaway_bag_pick.yaml"
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument("bag_x", default_value="0.47"),
@@ -536,6 +610,23 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument(
+            "move_to_named_pregrasp",
+            default_value="true",
+            description=(
+                "Move through the fixed named pregrasp before planning the "
+                "visual target approach. Disable to plan from the current "
+                "observation pose, matching the real pipeline."
+            ),
+        ),
+        DeclareLaunchArgument(
+            "robust_scene_setup",
+            default_value="false",
+            description=(
+                "Replace randomized Gazebo entities through the retrying "
+                "scene manager and expose a scene-readiness barrier."
+            ),
+        ),
+        DeclareLaunchArgument(
             "use_perception_pose",
             default_value="false",
             description=(
@@ -556,6 +647,14 @@ def generate_launch_description():
         DeclareLaunchArgument("bag_pose_max_age", default_value="1.0"),
         DeclareLaunchArgument(
             "perception_lift_height", default_value="0.12"
+        ),
+        DeclareLaunchArgument(
+            "perception_use_configured_lift_target",
+            default_value="false",
+            description=(
+                "Keep the launch-computed fixed-world lift target after "
+                "visual localization instead of adding a relative lift."
+            ),
         ),
         DeclareLaunchArgument(
             "zero_named_target",

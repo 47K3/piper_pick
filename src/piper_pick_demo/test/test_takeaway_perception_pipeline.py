@@ -131,7 +131,8 @@ def test_pipeline_assets_keep_motion_supervised_and_standard():
     assert 'transient_local' in pick_source
     assert 'waitForPerceptionBagTarget' in pick_source
     assert 'perception_pose_semantics' in pick_source
-    assert 'handle_center' in pick_source
+    assert 'handle_apex' in pick_source
+    assert 'inner_finger_gap_center' in pick_source
 
     real_launch = (
         ROOT / 'launch' / 'takeaway_bag_pick_real.launch.py'

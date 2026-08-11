@@ -33,6 +33,15 @@
         <joint name="joint5" value="0.35"/>
         <joint name="joint6" value="0"/>
     </group_state>
+    <!-- Physical teach-mode pose recaptured on 2026-08-10 for takeaway-bag carry. -->
+    <group_state name="takeaway_bag_carry" group="arm">
+        <joint name="joint1" value="0.014897176"/>
+        <joint name="joint2" value="0.300909000"/>
+        <joint name="joint3" value="-0.670181036"/>
+        <joint name="joint4" value="0.000000000"/>
+        <joint name="joint5" value="0.200658332"/>
+        <joint name="joint6" value="1.569715784"/>
+    </group_state>
     <group_state name="open" group="gripper">
         <joint name="joint7" value="0.04"/>
     </group_state>

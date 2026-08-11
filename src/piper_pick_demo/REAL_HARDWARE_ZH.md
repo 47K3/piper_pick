@@ -17,8 +17,9 @@ MoveIt 和带门禁的轨迹桥。它不会启动 Gazebo、虚拟硬件或仿真
   相机碰撞体和第二道真机命令门禁；默认 `dry_run=true` 且全部锁定。
 - `config/piper_servo.yaml`、`config/aruco_follow.yaml`：Servo、识别滤波、限速、
   看门狗和本机 D435 手眼标定参数。
-- `config/takeaway_bag_pick_real.yaml`：真机坐标、碰撞体、低速参数和仿真得到的
-  放置关节预设。
+- `config/takeaway_bag_pick_real.yaml`：所有真机外卖袋入口共用的工作区、主动
+  搜索、抓取几何、已验证运动比例、碰撞体和放置关节预设。2026-08-10 的成功
+  自动实验参数已提升到这里，演示包不再重复覆盖这些参数。
 - `piper/real_trajectory_bridge.py`：把真实反馈发布到 `/joint_states`，并向 MoveIt
   提供轨迹 action；检查反馈新鲜度、状态、关节限位、起点误差、速度、步长和
   跟踪误差。

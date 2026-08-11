@@ -3,11 +3,14 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
+    DeclareLaunchArgument,
     IncludeLaunchDescription,
     SetEnvironmentVariable,
     TimerAction,
 )
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -52,6 +55,12 @@ def generate_launch_description():
             "robot_y": "0.0",
             "robot_z": MOUNT_SURFACE_WORLD_Z,
             "robot_yaw": "0.0",
+            "use_gui": LaunchConfiguration("use_gui"),
+            "world": os.path.join(
+                demo_share,
+                "worlds",
+                "go2_piper.world",
+            ),
         }.items(),
     )
 
@@ -83,6 +92,9 @@ def generate_launch_description():
             "-x", "0.60",
             "-y", "0.0",
         ],
+        condition=IfCondition(
+            LaunchConfiguration("spawn_pickup_platform")
+        ),
         output="screen",
     )
 
@@ -103,6 +115,15 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument("use_gui", default_value="true"),
+        DeclareLaunchArgument(
+            "spawn_pickup_platform",
+            default_value="true",
+            description=(
+                "Spawn the fixed pickup platform. Disable when a per-trial "
+                "scene manager owns the randomized platform lifecycle."
+            ),
+        ),
         # Gazebo converts package://go2_description mesh URIs to
         # model://go2_description. Add the parent of the package share
         # directory so Gazebo Classic can resolve those converted URIs.

@@ -72,6 +72,15 @@ class SimArucoValidationMonitor(Node):
         self.declare_parameter('max_position_error_m', 0.03)
         self.declare_parameter('tf_timeout_seconds', 0.25)
         self.declare_parameter('expect_motion_execution', False)
+        self.declare_parameter('require_active_observation', False)
+        self.declare_parameter(
+            'observation_status_topic',
+            '/piper_active_observation/status',
+        )
+        self.declare_parameter(
+            'fixture_status_topic',
+            '/active_observation_sim/fixture_status',
+        )
 
         self.ground_truth_topic = self._string('ground_truth_topic')
         self.detected_pose_topic = self._string('detected_pose_topic')
@@ -83,10 +92,15 @@ class SimArucoValidationMonitor(Node):
         self.expect_motion_execution = self._boolean(
             'expect_motion_execution'
         )
+        self.require_active_observation = self._boolean(
+            'require_active_observation'
+        )
 
         self.ground_truth = None
         self.detected = None
         self.plan_status = None
+        self.observation_status = None
+        self.fixture_status = None
         self.last_pass = False
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -115,6 +129,19 @@ class SimArucoValidationMonitor(Node):
             String,
             self.plan_status_topic,
             self.on_plan_status,
+            latched,
+        )
+        if self.require_active_observation:
+            self.create_subscription(
+                String,
+                self._string('observation_status_topic'),
+                self.on_observation_status,
+                latched,
+            )
+        self.create_subscription(
+            String,
+            self._string('fixture_status_topic'),
+            self.on_fixture_status,
             latched,
         )
         self.publisher = self.create_publisher(
@@ -155,6 +182,22 @@ class SimArucoValidationMonitor(Node):
                 'state': 'invalid_plan_status_json',
             }
 
+    def on_observation_status(self, message):
+        try:
+            self.observation_status = json.loads(message.data)
+        except json.JSONDecodeError:
+            self.observation_status = {
+                'state': 'invalid_observation_status_json',
+            }
+
+    def on_fixture_status(self, message):
+        try:
+            self.fixture_status = json.loads(message.data)
+        except json.JSONDecodeError:
+            self.fixture_status = {
+                'state': 'invalid_fixture_status_json',
+            }
+
     def transformed_ground_truth(self):
         if self.ground_truth is None:
             return None
@@ -193,10 +236,21 @@ class SimArucoValidationMonitor(Node):
         execution_state_matches = (
             motion_executed == self.expect_motion_execution
         )
+        observation_success = (
+            not self.require_active_observation
+            or bool(
+                self.observation_status is not None
+                and self.observation_status.get('state') == 'FOUND'
+                and self.observation_status.get(
+                    'stable_target_seen', False
+                )
+            )
+        )
         passed = (
             perception_success
             and plan_success
             and execution_state_matches
+            and observation_success
         )
         if error is None:
             state = 'waiting_for_perception_comparison'
@@ -208,16 +262,30 @@ class SimArucoValidationMonitor(Node):
             state = self.plan_status.get('state', 'plan_failed')
         elif not execution_state_matches:
             state = 'motion_execution_state_mismatch'
+        elif not observation_success:
+            state = 'waiting_for_active_observation'
         else:
             state = 'validation_passed'
         payload = {
-            'interface_version': 'aruco_plan_sim/v1',
+            'interface_version': 'aruco_plan_sim/v2',
             'success': passed,
             'state': state,
             'perception_success': perception_success,
             'plan_success': plan_success,
             'motion_executed': motion_executed,
             'expected_motion_executed': self.expect_motion_execution,
+            'active_observation_required': (
+                self.require_active_observation
+            ),
+            'active_observation_success': observation_success,
+            'observation_state': (
+                None if self.observation_status is None
+                else self.observation_status.get('state')
+            ),
+            'raw_marker_fresh': bool(
+                self.observation_status is not None
+                and self.observation_status.get('raw_marker_fresh', False)
+            ),
             'position_error_m': (
                 None if error is None else round(error, 6)
             ),
@@ -225,6 +293,22 @@ class SimArucoValidationMonitor(Node):
                 None if angle_error is None else round(angle_error, 6)
             ),
             'max_position_error_m': self.max_position_error,
+            'fixture_randomized': bool(
+                self.fixture_status is not None
+                and self.fixture_status.get('randomization_enabled', False)
+            ),
+            'random_seed': (
+                None if self.fixture_status is None
+                else self.fixture_status.get('random_seed')
+            ),
+            'random_trial_index': (
+                None if self.fixture_status is None
+                else self.fixture_status.get('random_trial_index')
+            ),
+            'marker_offset_camera_m': (
+                None if self.fixture_status is None
+                else self.fixture_status.get('marker_offset_camera_m')
+            ),
         }
         message = String()
         message.data = json.dumps(payload, sort_keys=True)

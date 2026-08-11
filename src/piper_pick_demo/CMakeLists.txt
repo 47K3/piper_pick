@@ -35,6 +35,11 @@ add_executable(
   src/aruco_plan_validator.cpp
 )
 
+add_executable(
+  active_observation
+  src/active_observation.cpp
+)
+
 add_library(
   stable_grasp_plugin SHARED
   src/stable_grasp_plugin.cpp
@@ -79,10 +84,21 @@ ament_target_dependencies(
   moveit_ros_planning_interface
 )
 
+ament_target_dependencies(
+  active_observation
+  rclcpp
+  std_msgs
+  geometry_msgs
+  std_srvs
+  moveit_ros_planning_interface
+  moveit_msgs
+)
+
 install(
   TARGETS
     pick_by_xyz
     aruco_plan_validator
+    active_observation
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -94,7 +110,7 @@ install(
 )
 
 install(
-  DIRECTORY config models launch
+  DIRECTORY config models launch worlds
   DESTINATION share/${PROJECT_NAME}
   OPTIONAL
 )
@@ -130,6 +146,9 @@ install(
     scripts/sim_aruco_marker_spawner.py
     scripts/sim_takeaway_bag_marker_spawner.py
     scripts/sim_aruco_validation_monitor.py
+    scripts/sim_active_observation_fixture.py
+    scripts/sim_active_observation_starter.py
+    scripts/sim_random_scene_manager.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

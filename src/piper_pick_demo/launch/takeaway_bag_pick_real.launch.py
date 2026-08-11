@@ -93,9 +93,12 @@ def _launch_setup(context, config_path):
         raise RuntimeError(
             "bag_pose_timeout and bag_pose_max_age must be positive"
         )
-    if perception_pose_semantics not in {"bag_origin", "handle_center"}:
+    if perception_pose_semantics not in {
+        "bag_origin", "handle_center", "handle_apex"
+    }:
         raise RuntimeError(
-            "perception_pose_semantics must be bag_origin or handle_center"
+            "perception_pose_semantics must be bag_origin, handle_center, "
+            "or handle_apex"
         )
     if stage == "full" and math.hypot(place_x, place_y) < 0.10:
         raise RuntimeError("full-stage place target is invalid")
@@ -184,7 +187,7 @@ def generate_launch_description():
         DeclareLaunchArgument("bag_y", default_value="0.00"),
         DeclareLaunchArgument("bag_ground_z", default_value="0.00"),
         DeclareLaunchArgument(
-            "bag_yaw", default_value="1.57079632679"
+            "bag_yaw", default_value="-1.57079632679"
         ),
         DeclareLaunchArgument(
             "pickup_surface_z", default_value="0.00"
@@ -198,7 +201,7 @@ def generate_launch_description():
             "use_perception_pose", default_value="false"
         ),
         DeclareLaunchArgument(
-            "perception_pose_semantics", default_value="handle_center"
+            "perception_pose_semantics", default_value="handle_apex"
         ),
         DeclareLaunchArgument(
             "bag_pose_topic", default_value="/takeaway_pick/target_pose"

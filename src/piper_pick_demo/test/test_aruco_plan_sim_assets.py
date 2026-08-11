@@ -32,6 +32,16 @@ def test_marker_is_spawned_on_camera_optical_axis_facing_camera():
     assert position == (0.0, 0.0, 0.36)
     assert orientation == (1.0, 0.0, 0.0, 0.0)
 
+    offset_position, offset_orientation = (
+        module.marker_pose_from_camera_offset(
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0),
+            (0.14, -0.02, 0.36),
+        )
+    )
+    assert offset_position == (0.14, -0.02, 0.36)
+    assert offset_orientation == orientation
+
     model = ElementTree.fromstring(
         module.marker_model_xml(
             0.07,
@@ -153,6 +163,116 @@ def test_handle_plan_experiment_connects_body_marker_to_moveit():
     assert monitor['ground_truth_topic'] == (
         '/aruco_handle_plan_sim/handle_ground_truth'
     )
+
+
+def test_active_observation_sim_validates_detection_latch_and_plan_only():
+    launch_path = ROOT / 'launch/piper_active_observation_sim.launch.py'
+    launch_source = launch_path.read_text(encoding='utf-8')
+    ast.parse(launch_source)
+    assert "executable='active_observation'" in launch_source
+    assert "executable='sim_active_observation_fixture.py'" in launch_source
+    assert "executable='aruco_plan_validator'" in launch_source
+
+    configuration = yaml.safe_load(
+        (ROOT / 'config/active_observation_sim.yaml').read_text(
+            encoding='utf-8'
+        )
+    )
+    observer = configuration[
+        'piper_active_observation'
+    ]['ros__parameters']
+    assert 'camera_info_topic' not in observer
+    assert not any(key.startswith('center_roi_') for key in observer)
+    assert 'centered_confirmation_samples' not in observer
+    assert observer['target_topic'] == '/piper_active_observation/target'
+    assert observer['perception_reset_service'] == (
+        '/aruco_handle_pose/reset_filter'
+    )
+    assert observer['perception_reset_timeout_seconds'] == 8.0
+    assert observer['waypoint_dwell_seconds'] == 4.0
+    assert 'marker_settle_seconds' not in observer
+    fixture = configuration[
+        'sim_active_observation_fixture'
+    ]['ros__parameters']
+    assert fixture['controller_goal_attempts'] == 3
+    assert fixture['randomize_marker_pose'] is False
+    assert fixture['random_marker_offset_x_range'] == [-0.18, 0.18]
+    assert fixture['random_marker_offset_y_range'] == [-0.05, 0.05]
+    assert fixture['random_marker_distance_range'] == [0.32, 0.42]
+    monitor = configuration[
+        'sim_aruco_validation_monitor'
+    ]['ros__parameters']
+    assert monitor['require_active_observation'] is True
+    validator = configuration['aruco_plan_validator']['ros__parameters']
+    assert validator['execute_trajectory'] is False
+    assert validator['marker_pose_topic'] == (
+        '/piper_active_observation/target'
+    )
+
+
+def test_random_active_observation_fixture_is_seeded_and_bounded():
+    fixture_module = load_script('sim_active_observation_fixture.py')
+    bounds = ((-0.18, 0.18), (-0.05, 0.05), (0.32, 0.42))
+    first = fixture_module.randomized_camera_offset(
+        20260806, 3, *bounds
+    )
+    repeated = fixture_module.randomized_camera_offset(
+        20260806, 3, *bounds
+    )
+    next_trial = fixture_module.randomized_camera_offset(
+        20260806, 4, *bounds
+    )
+    assert first == repeated
+    assert first != next_trial
+    assert bounds[0][0] <= first[0] <= bounds[0][1]
+    assert bounds[1][0] <= first[1] <= bounds[1][1]
+    assert bounds[2][0] <= first[2] <= bounds[2][1]
+
+    launch_path = (
+        ROOT / 'launch/piper_active_observation_random_sim.launch.py'
+    )
+    launch_source = launch_path.read_text(encoding='utf-8')
+    ast.parse(launch_source)
+    assert "'randomize_marker_pose': 'true'" in launch_source
+    assert "LaunchConfiguration('random_seed')" in launch_source
+    assert "'random_trial_index'" in launch_source
+
+
+def test_wide_random_observation_profile_expands_target_and_scan_ranges():
+    configuration = yaml.safe_load(
+        (ROOT / 'config/active_observation_wide_sim.yaml').read_text(
+            encoding='utf-8'
+        )
+    )
+    observer = configuration[
+        'piper_active_observation'
+    ]['ros__parameters']
+    waypoints = observer['scan_waypoints']
+    assert len(waypoints) == 13 * 6
+    assert min(waypoints[0::6]) == -0.90
+    assert max(waypoints[0::6]) == 0.90
+    assert min(waypoints[4::6]) == -0.55
+    assert max(waypoints[4::6]) == 0.55
+    assert waypoints[-6:] == observer['safe_park_joints']
+    assert observer['velocity_scaling_factor'] <= 0.06
+
+    fixture = configuration[
+        'sim_active_observation_fixture'
+    ]['ros__parameters']
+    assert fixture['random_marker_offset_x_range'] == [-0.30, 0.30]
+    assert fixture['random_marker_offset_y_range'] == [-0.10, 0.10]
+    assert fixture['random_marker_distance_range'] == [0.28, 0.50]
+    assert math.atan2(0.30, 0.28) < 0.90
+    assert math.atan2(0.10, 0.28) < 0.55
+
+    launch_path = (
+        ROOT
+        / 'launch/piper_active_observation_wide_random_sim.launch.py'
+    )
+    launch_source = launch_path.read_text(encoding='utf-8')
+    ast.parse(launch_source)
+    assert 'active_observation_wide_sim.yaml' in launch_source
+    assert "'randomize_marker_pose': 'true'" in launch_source
 
 
 def test_plan_experiment_defaults_to_plan_only_and_can_execute_on_request():
