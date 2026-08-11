@@ -1,0 +1,300 @@
+# Canonical parameters verified by the 2026-08-10 autonomous physical trial.
+# The vision demo and the direct real-hardware entry points both load this
+# file so the successful workspace, scan, grasp, and motion profile cannot
+# drift between launch packages.
+takeaway_pick_input:
+  ros__parameters:
+    input_pose_topic: /takeaway_perception/handle_pose_base
+    target_pose_topic: /takeaway_pick/target_pose
+    status_topic: /takeaway_pick_input/status
+    expected_frame: base_link
+    max_pose_age_seconds: 1.0
+    workspace_min: [-0.55, -0.55, -0.35]
+    # The repositioned successful trial measured z=0.547 m.  The 0.65 m
+    # bound retains margin while MoveIt IK and collision checking remain the
+    # hard execution gates.
+    workspace_max: [0.90, 0.55, 0.65]
+
+piper_active_observation:
+  ros__parameters:
+    raw_marker_topic: /aruco_single/pose
+    camera_frame: camera_color_optical_frame
+    stable_target_topic: /takeaway_perception/handle_pose_base
+    target_topic: /piper_active_observation/target
+    insertion_depth_topic: /piper_active_observation/insertion_depth
+    perception_reset_service: /aruco_handle_pose/reset_filter
+    status_topic: /piper_active_observation/status
+    camera_collision_object_id: piper_d435_collision
+
+    raw_marker_timeout: 0.50
+    minimum_marker_depth: 0.10
+    stable_target_max_age: 1.0
+    perception_reset_timeout_seconds: 5.0
+    waypoint_dwell_seconds: 4.0
+
+    planning_time: 8.0
+    planning_attempts: 10
+    velocity_scaling_factor: 0.045
+    acceleration_scaling_factor: 0.0075
+    physical_joint_limit_inset: 0.0005
+    max_scan_cycles: 1
+
+    safe_park_joints: [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
+    safe_park_tolerance: 0.08
+    scan_waypoints:
+      [0.0,   0.10, -0.10, 0.0,  0.0,  0.0,
+       -0.55, 0.10, -0.10, 0.0,  0.0,  0.0,
+       0.0,   0.10, -0.10, 0.0,  0.0,  0.0,
+       0.55,  0.10, -0.10, 0.0,  0.0,  0.0,
+       0.0,   0.10, -0.10, 0.0, -0.35, 0.0,
+       -0.45, 0.10, -0.10, 0.0, -0.35, 0.0,
+       0.0,   0.10, -0.10, 0.0, -0.35, 0.0,
+       0.45,  0.10, -0.10, 0.0, -0.35, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.35, 0.0]
+    # Search remains fully active, but it no longer selects or publishes an
+    # insertion depth. Omitting waypoint_insertion_depths selects the node's
+    # empty-list default. The physical task plans directly to one calibrated
+    # TCP close target and does not run an alignment or insertion stage.
+
+takeaway_transport_stabilizer:
+  ros__parameters:
+    # Recaptured from /joint_states_feedback on 2026-08-10 while the physical
+    # arm was stationary in teach mode with err_code=0. This is now a compact
+    # TCP-position and posture reference, not a fixed six-joint carry target.
+    # Runtime IK may change every joint while keeping the payload close to the
+    # mobile base and the gripper opening axis vertical.
+    carry_pose_named_target: takeaway_bag_carry
+    carry_pose_joints:
+      [0.014897176, 0.300909000, -0.670181036,
+       0.000000000, 0.200658332, 1.569715784]
+
+pick_takeaway_bag:
+  ros__parameters:
+    task_result_topic: /takeaway_pick_task/result
+    # Physical robot invariants. Do not replace this file with the Gazebo one.
+    use_sim_time: false
+    gripper_force_backend: piper_joint_command
+    use_gazebo_grasp_lock: false
+    real_gripper_hold_position: 0.0
+    # Keep every real trajectory inside the hardware envelope even when the
+    # launch deliberately selects the broader simulation planning limits.
+    enforce_physical_joint_constraints: true
+    physical_joint_limit_inset: 0.0005
+
+    pregrasp_named_target: takeaway_bag_pregrasp
+    # The physical eye-in-hand workflow starts from the freshly verified
+    # current pose (normally zero) and plans straight to the visual approach.
+    # Simulation keeps the legacy named-pregrasp stage by default.
+    move_to_named_pregrasp: false
+    # Move the wrist away from joint5's -1.22 rad hardware limit and clear the
+    # Go2 head lidar. Equal-and-opposite offsets preserve the calibrated TCP
+    # orientation. FK for this model moves tcp_link about 5.9 mm toward
+    # base_link -X and 11.1 mm upward relative to the original named state.
+    pregrasp_joint2_offset: -0.10
+    pregrasp_joint5_offset: 0.10
+    return_to_zero_before_pick: false
+    zero_named_target: safe_park
+    return_to_zero_after_pick: true
+
+    # Fixed first-trial bag pose, expressed in the physical Piper base_link.
+    # Re-measure these four values before execution.
+    bag_x: 0.47
+    bag_y: 0.00
+    bag_ground_z: 0.00
+    bag_yaw: -1.57079632679
+
+    # Optional perception handoff. The guarded real launch keeps this false
+    # unless explicitly requested and still requires its physical-motion token.
+    use_perception_pose: false
+    # The globally verified eye-in-hand interface publishes the handle apex.
+    # bag_origin remains available as an explicit launch override.
+    perception_pose_semantics: handle_apex
+    bag_pose_topic: /takeaway_pick/target_pose
+    # The active real profile never consumes a per-waypoint insertion depth.
+    use_adaptive_insertion_depth: false
+    adaptive_insertion_depth_topic: /piper_active_observation/insertion_depth
+    # adaptive_minimum_insertion_depths is intentionally omitted so ROS 2
+    # uses the node's empty-list default without an untyped YAML empty array.
+    bag_pose_frame: base_link
+    bag_pose_timeout: 10.0
+    bag_pose_max_age: 2.0
+    perception_lift_height: 0.05
+
+    workspace_min_x: -0.55
+    workspace_min_y: -0.55
+    workspace_min_z: -0.35
+    workspace_max_x: 0.90
+    workspace_max_y: 0.55
+    workspace_max_z: 0.75
+    derive_pickup_platform_z_from_perception: true
+
+    # Conservative collision geometry relative to the real Piper base_link.
+    # The defaults reproduce the static Go2 simulation and must be checked
+    # against the actual mount/platform before the bridge is armed.
+    add_mounted_scene_collision: true
+    go2_body_x: 0.00
+    go2_body_y: 0.00
+    go2_body_z: -0.12
+    go2_body_size_x: 0.3762
+    go2_body_size_y: 0.0935
+    go2_body_size_z: 0.114
+    mount_x: 0.00
+    mount_y: 0.00
+    mount_z: -0.033
+    mount_radius: 0.055
+    mount_height: 0.060
+    platform_x: 0.60
+    platform_y: 0.00
+    platform_z: -0.02
+    platform_size_x: 0.45
+    platform_size_y: 0.42
+    platform_size_z: 0.04
+    drop_platform_x: 0.20
+    drop_platform_y: 0.50
+    drop_platform_z: -0.16
+    drop_platform_size_x: 0.45
+    drop_platform_size_y: 0.42
+    drop_platform_size_z: 0.04
+
+    # The physical replica of takeaway_bag_20x10x10.sdf.
+    bag_length: 0.20
+    bag_depth: 0.10
+    bag_height: 0.10
+    handle_outer_width: 0.11
+    handle_diameter: 0.012
+    handle_mount_overlap: 0.001
+
+    grasp_offset_x: 0.00
+    grasp_offset_y: 0.00
+    grasp_offset_z: 0.00
+    # Verified with the repositioned bag in the complete autonomous run.
+    grasp_pitch: 1.50
+    # Keep the closing orientation unchanged during lift. In the 2026-08-10
+    # alignment-only trial, applying -0.10 rad left only 9.1% of the requested
+    # 50 mm Cartesian lift and the fallback IK returned NO_IK_SOLUTION.
+    lift_pitch_offset: 0.0
+    wrist_roll: 1.57079632679
+    reference_bag_yaw: -1.57079632679
+    # Direct-to-close mode: MoveIt plans from safe_park/current state to the
+    # final TCP target in one collision-checked joint-space motion. There is
+    # no 20 mm Cartesian alignment and no matching Cartesian retraction.
+    approach_distance: 0.0
+    grasp_insertion_depth: 0.0
+    minimum_grasp_insertion_depth: 0.0
+    insertion_fallback_step: 0.002
+    cartesian_insertion_required_fraction: 1.0
+    # The calibrated marker->handle-apex translation is
+    # [0, +0.105, -0.0505] m. Applying the marker-frame delta below places
+    # the final TCP at [0, +0.115, -0.035] m relative to the ArUco centre:
+    # +10 mm farther along the marker-to-handle-apex axis, with marker-plane
+    # Z set to -35 mm. The original handle apex remains the source for bag
+    # and pickup-platform collision geometry.
+    grasp_target_semantics: aruco_relative_tcp
+    aruco_marker_to_handle_quaternion:
+      [0.7071067812, 0.0, 0.0, 0.7071067812]
+    aruco_tcp_offset_from_handle_xyz: [0.0, 0.010, 0.0155]
+    finger_thickness: 0.0265
+    minimum_gap_clearance: 0.005
+    inner_finger_gap_bias: 0.005
+    supervised_insertion: false
+    supervised_close_confirmation: false
+    # Keep insertion implementations available for offline diagnosis, while
+    # the global real profile skips all Cartesian alignment/insertion motion.
+    autonomous_cartesian_insertion_enabled: false
+    alignment_only_grasp: false
+    direct_grasp_without_cartesian_alignment: true
+    supervised_insertion_step: 0.005
+    supervised_confirmation_timeout: 600.0
+
+    # The 2026-08-10 autonomous rerun uses a conservative 1.5x increase over
+    # the previously validated physical profile.
+    arm_velocity_scaling_factor: 0.045
+    arm_acceleration_scaling_factor: 0.0075
+    # Base-link bag-bottom target used only when the node is started directly.
+    # The guarded real launch computes this target from bag_ground_z+lift_height.
+    lift_target_bag_ground_z: 0.05
+    lift_velocity_scaling_factor: 0.03
+    lift_acceleration_scaling_factor: 0.003
+
+    # The real launch overrides these according to stage=pick_lift_return/full.
+    place_after_pick: false
+    return_to_grasp_before_release: true
+    # Do not generate the former 20 mm post-release Cartesian retreat.
+    retreat_after_pick_only: false
+
+    place_x: 0.20
+    place_y: 0.50
+    place_ground_z: -0.14
+    transport_min_bag_ground_z: 0.10
+    place_descent_steps: 4
+    place_release_clearance: 0.02
+    pre_release_settle_seconds: 1.5
+    use_preset_place_joints: true
+    # Joint-6 total travel remains a secondary guard. Stability is primarily
+    # enforced from the TCP vertical axis, joint rates, joint-limit margin,
+    # compact carry radius, bag-bottom clearance, and complete-path collision
+    # checking. 0.75 rad accepts the observed 0.500/0.674 rad cases while the
+    # earlier 0.791 rad case remains rejected pending payload testing.
+    max_carry_wrist_rotation: 0.75
+    carry_velocity_scaling_factor: 0.03
+    carry_acceleration_scaling_factor: 0.003
+    # Preplan and score exact-vertical IK candidates around the compact taught
+    # TCP region before closure. The taught joints are only an IK/reference
+    # posture; the selected six-joint target changes with each grasp pose.
+    preset_carry_after_grasp: true
+    dynamic_carry_target_selection: true
+    carry_pose_joints:
+      [0.014897176, 0.300909000, -0.670181036,
+       0.000000000, 0.200658332, 1.569715784]
+    dynamic_carry_yaw_search_range: 0.80
+    dynamic_carry_yaw_search_step: 0.20
+    dynamic_carry_ik_timeout: 0.25
+    dynamic_carry_min_joint_limit_margin: 0.10
+    dynamic_carry_max_total_joint_motion: 5.0
+    dynamic_carry_max_joint6_velocity: 0.10
+    dynamic_carry_max_joint6_acceleration: 0.65
+    # Compact, low-variance payload envelope for Go2 walking. With the current
+    # taught reference the TCP is near radius 0.177 m and z 0.431 m.
+    dynamic_carry_max_tcp_radius: 0.23
+    dynamic_carry_min_tcp_z: 0.40
+    dynamic_carry_max_tcp_z: 0.46
+    dynamic_carry_settle_seconds: 1.0
+    # Keep the gripper opening axis vertical while allowing a smooth rotation
+    # about that vertical axis toward the taught carry pose. Joint-6 motion is
+    # still independently limited by max_carry_wrist_rotation.
+    preset_carry_max_orientation_deviation: 0.30
+    preset_carry_allow_vertical_axis_rotation: true
+    preset_carry_max_vertical_tilt: 0.30
+    direct_carry_after_grasp: false
+    # Retained only for explicitly selected dynamic Cartesian carry profiles.
+    direct_carry_retract_distance: 0.16
+    direct_carry_target_tcp_z: 0.50
+    direct_carry_cartesian_required_fraction: 1.0
+    direct_carry_max_orientation_deviation: 0.05
+    direct_carry_max_vertical_tilt: 0.10
+    post_lift_joint5_raise_angle: 0.0
+    preset_place_high_joints:
+      [1.190294, 1.883355, -1.279222, -0.000014, -0.437725, 1.570815]
+    preset_place_release_joints:
+      [1.190296, 2.424946, -1.150109, -0.000004, -1.108429, 1.570804]
+    # Withdraw horizontally from the released bag before safe-park homing.
+    place_retreat_distance: 0.03
+    place_retreat_steps: 3
+
+    # joint7 is the MoveIt half-stroke; gripper_val_mutiple=2 in the driver.
+    # Release is deliberately the exact same opening as pregrasp.  The node
+    # rejects unequal values and commands the pregrasp value directly, so a
+    # stale release override cannot first drive the fingers toward max travel.
+    gripper_pregrasp_open: 0.020
+    gripper_release_open: 0.020
+    gripper_open_velocity_scale: 0.03
+    gripper_acceleration_scale: 0.003
+    gripper_force: 1.0
+    contact_wait_seconds: 2.0
+    hold_after_lift_seconds: 10.0
+
+    # Attach measured bag geometry to the TCP during real transport so MoveIt
+    # checks it against the Go2 and platform collision objects.
+    # The verified pick/lift/return cycle uses physical gripper hold only.
+    # The full place launch explicitly enables attachment for transport.
+    attach_moveit_object: false

@@ -1,0 +1,6 @@
+[INFO] [1785474498.700487909] [spawn_entity]: Spawn Entity started
+[INFO] [1785474498.700828941] [spawn_entity]: Loading entity XML from file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/models/takeaway_bag_20x10x10.sdf
+[INFO] [1785474498.701475806] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[INFO] [1785474498.701774585] [spawn_entity]: Waiting for service /spawn_entity
+[INFO] [1785474498.706013569] [spawn_entity]: Calling service /spawn_entity
+[INFO] [1785474499.779662473] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_bag]

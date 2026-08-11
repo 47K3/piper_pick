@@ -1,0 +1,68 @@
+aruco_handle_pose:
+  ros__parameters:
+    input_pose_topic: /aruco_single/pose
+    marker_pose_camera_topic: /takeaway_perception/marker_pose_camera
+    handle_pose_camera_topic: /takeaway_perception/handle_pose_camera
+    handle_coordinates_camera_topic: /takeaway_perception/handle_coordinates_camera
+    handle_pose_base_raw_topic: /takeaway_perception/handle_pose_base_raw
+    handle_pose_base_topic: /takeaway_perception/handle_pose_base
+    handle_coordinates_base_topic: /takeaway_perception/handle_coordinates_base
+    status_topic: /takeaway_perception/handle_status
+    target_frame: base_link
+    marker_id: 582
+
+    # The physical marker was mounted on the opposite side of its originally
+    # assumed in-plane axis.  Therefore marker-centre -> handle-apex is
+    # +10.5 cm along marker Y (not -10.5 cm).  The 5.05 cm marker-front ->
+    # handle-plane depth remains model-derived.  This transform ends at the
+    # handle arch apex; the grasp task separately derives the inner-finger
+    # path through the opening.
+    marker_to_handle_configured: true
+    marker_to_handle_xyz: [0.0, 0.105, -0.0505]
+    marker_to_handle_quaternion: [0.7071067812, 0.0, 0.0, 0.7071067812]
+
+    stable_sample_count: 15
+    max_position_std_m: 0.008
+    max_yaw_std_rad: 0.10
+    max_translation_jump_m: 0.08
+    max_rotation_jump_rad: 0.35
+    max_pose_age_seconds: 0.50
+    tf_timeout_seconds: 0.15
+    coordinate_log_period_seconds: 1.0
+
+piper_takeaway_real_demo:
+  ros__parameters:
+    perception_status_topic: /takeaway_perception/handle_status
+    pick_input_status_topic: /takeaway_pick_input/status
+    bridge_status_topic: /piper_real_trajectory_bridge/status
+    pick_result_topic: /takeaway_pick_task/result
+    prepare_service: /takeaway_pick_input/prepare
+    clear_service: /takeaway_pick_input/clear
+    status_topic: /piper_takeaway_real_demo/status
+    expected_frame: base_link
+    status_timeout_seconds: 2.0
+    ready_sample_count: 5
+    # The launch file keeps this false unless both active_observation:=true
+    # and start_motion_task:=true were explicitly selected.
+    active_observation_enabled: false
+    observation_status_topic: /piper_active_observation/status
+    observation_start_service: /piper_active_observation/start
+    observation_marker_missing_seconds: 1.0
+
+piper_camera_collision_model:
+  ros__parameters:
+    # Attach a padded D435 box to link6 before the large observation scan.
+    parent_link: link6
+    camera_x: -0.095132495458
+    camera_y: 0.012920259279
+    camera_z: 0.054793960284
+    camera_qx: -0.005204711301
+    camera_qy: -0.546972678233
+    camera_qz: 0.027921389254
+    camera_qw: 0.836668510384
+    camera_size_x: 0.040
+    camera_size_y: 0.100
+    camera_size_z: 0.040
+    # Platform height is derived only after perception succeeds, so the
+    # observer does not invent a table surface while the marker is missing.
+    add_table: false

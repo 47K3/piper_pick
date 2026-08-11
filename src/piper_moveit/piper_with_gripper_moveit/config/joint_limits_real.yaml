@@ -1,0 +1,65 @@
+# Physical PiPER planning limits.  Keep these synchronized with the guarded
+# real_trajectory_bridge JOINT_LIMITS table and the physical robot URDF.
+#
+# The default joint_limits.yaml deliberately has a wider envelope for the
+# randomized Gazebo experiments; it must not be loaded by the real system.
+default_velocity_scaling_factor: 0.1
+default_acceleration_scaling_factor: 0.05
+
+joint_limits:
+  joint1:
+    has_position_limits: true
+    min_position: -2.6179
+    max_position: 2.6179
+    has_velocity_limits: true
+    max_velocity: 5.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint2:
+    has_position_limits: true
+    min_position: 0.0
+    max_position: 3.14
+    has_velocity_limits: true
+    max_velocity: 5.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint3:
+    has_position_limits: true
+    min_position: -2.967
+    max_position: 0.0
+    has_velocity_limits: true
+    max_velocity: 5.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint4:
+    has_position_limits: true
+    min_position: -1.745
+    max_position: 1.745
+    has_velocity_limits: true
+    max_velocity: 5.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint5:
+    has_position_limits: true
+    min_position: -1.22
+    max_position: 1.22
+    has_velocity_limits: true
+    max_velocity: 5.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint6:
+    has_position_limits: true
+    min_position: -2.09439
+    max_position: 2.09439
+    has_velocity_limits: true
+    max_velocity: 3.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0
+  joint7:
+    has_position_limits: true
+    min_position: 0.0
+    max_position: 0.04
+    has_velocity_limits: true
+    max_velocity: 1.0
+    has_acceleration_limits: false
+    max_acceleration: 0.0

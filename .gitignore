@@ -4,8 +4,14 @@ log/
 
 *.pyc
 __pycache__/
+.pytest_cache/
 .vscode/
 .idea/
 
 *.bag
 *.db3
+
+# Third-party ROS sources are restored with piper_pick_dependencies.repos.
+# Keep their independent Git metadata out of this repository.
+/src/aruco_ros/
+/src/handeye_calibration_ros/

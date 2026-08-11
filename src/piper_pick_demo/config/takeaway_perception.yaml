@@ -1,0 +1,50 @@
+aruco_handle_pose:
+  ros__parameters:
+    input_pose_topic: /aruco_single/pose
+    marker_pose_camera_topic: /takeaway_perception/marker_pose_camera
+    handle_pose_camera_topic: /takeaway_perception/handle_pose_camera
+    handle_coordinates_camera_topic: /takeaway_perception/handle_coordinates_camera
+    handle_pose_base_raw_topic: /takeaway_perception/handle_pose_base_raw
+    handle_pose_base_topic: /takeaway_perception/handle_pose_base
+    handle_coordinates_base_topic: /takeaway_perception/handle_coordinates_base
+    status_topic: /takeaway_perception/handle_status
+    target_frame: base_link
+    marker_id: 582
+
+    # T_marker_handle: handle-centre frame expressed in the printed marker
+    # frame. Replace the placeholders with the measured six-DoF transform.
+    marker_to_handle_configured: false
+    marker_to_handle_xyz: [0.0, 0.0, 0.0]
+    marker_to_handle_quaternion: [0.0, 0.0, 0.0, 1.0]
+
+    stable_sample_count: 10
+    max_position_std_m: 0.008
+    max_yaw_std_rad: 0.10
+    max_translation_jump_m: 0.08
+    max_rotation_jump_rad: 0.35
+    max_pose_age_seconds: 0.50
+    tf_timeout_seconds: 0.15
+    coordinate_log_period_seconds: 1.0
+
+takeaway_pick_input:
+  ros__parameters:
+    input_pose_topic: /takeaway_perception/handle_pose_base
+    target_pose_topic: /takeaway_pick/target_pose
+    status_topic: /takeaway_pick_input/status
+    expected_frame: base_link
+    max_pose_age_seconds: 1.0
+    workspace_min: [0.30, -0.25, -0.20]
+    workspace_max: [0.65, 0.25, 0.30]
+
+go2w_takeaway:
+  ros__parameters:
+    # Matches unitree_go2w_agent_sdk main's go2_control.cmd_vel_topic.
+    cmd_vel_topic: /cmd_vel
+    pick_prepare_service: /takeaway_pick_input/prepare
+    pick_clear_service: /takeaway_pick_input/clear
+    status_topic: /go2w_takeaway/status
+    linear_zero_epsilon: 0.005
+    angular_zero_epsilon: 0.01
+    base_settle_seconds: 1.0
+    cmd_vel_timeout_seconds: 0.50
+    downstream_timeout_seconds: 2.0

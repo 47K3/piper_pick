@@ -1,0 +1,58 @@
+[WARN] [1785399604.444102832] [rcl.logging_rosout]: Publisher already registered for provided node name. If this is due to multiple nodes with the same name then all logs for that logger name will go out over the existing publisher. As soon as any node with that name is destructed it will unregister the publisher, preventing any further logs for that name from being published on the rosout topic.
+[INFO] [1785399605.442827035] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0 seconds
+[INFO] [1785399605.442861327] [moveit_robot_model.robot_model]: Loading robot model 'piper'...
+[INFO] [1785399605.442871734] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[WARN] [1785399605.659127262] [moveit_ros.robot_model_loader]: No kinematics plugins defined. Fill and load kinematics.yaml!
+[INFO] [1785399605.670952927] [move_group_interface]: Ready to take commands for planning group arm.
+[INFO] [1785399605.676713155] [move_group_interface]: Ready to take commands for planning group gripper.
+[INFO] [1785399605.683426028] [pick_takeaway_bag]: Mounted-scene collision geometry added in base_link: Go2 body, adapter, pickup platform, and side drop platform.
+[INFO] [1785399606.183522032] [pick_takeaway_bag]: 0. Returning arm to named target 'zero' before pick
+[INFO] [1785399606.184353642] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[INFO] [1785399606.185750833] [move_group_interface]: MoveGroup action client/server ready
+[INFO] [1785399606.186239309] [move_group_interface]: Planning request accepted
+[INFO] [1785399606.205266184] [move_group_interface]: Planning request complete!
+[INFO] [1785399606.206153248] [move_group_interface]: time taken to generate plan: 0.0167212 seconds
+[INFO] [1785399606.206520478] [move_group_interface]: Execute request accepted
+[INFO] [1785399609.058165703] [move_group_interface]: Execute request success!
+[INFO] [1785399609.358331843] [pick_takeaway_bag]: 1. Moving arm to named target 'takeaway_bag_pregrasp'
+[INFO] [1785399609.358570773] [move_group_interface]: MoveGroup action client/server ready
+[INFO] [1785399609.358864808] [move_group_interface]: Planning request accepted
+[INFO] [1785399609.376447279] [move_group_interface]: Planning request complete!
+[INFO] [1785399609.376716730] [move_group_interface]: time taken to generate plan: 0.0154743 seconds
+[INFO] [1785399609.377230349] [move_group_interface]: Execute request accepted
+[INFO] [1785399611.928725313] [move_group_interface]: Execute request success!
+[INFO] [1785399612.129705190] [pick_takeaway_bag]: Named pregrasp TCP: position=(0.340, 0.000, 0.158), orientation=(0.5194, 0.5195, 0.4798, 0.4798)
+[INFO] [1785399612.129753241] [pick_takeaway_bag]: Using horizontal handle-grasp pitch 1.650 rad, joint6/TCP roll 1.571 rad, and bag yaw delta -0.014 rad (orientation=0.5230, 0.5158, 0.4765, 0.4831)
+[INFO] [1785399612.129762670] [pick_takeaway_bag]: 2. Opening gripper with position control
+[INFO] [1785399612.130010610] [move_group_interface]: MoveGroup action client/server ready
+[INFO] [1785399612.130362125] [move_group_interface]: Planning request accepted
+[INFO] [1785399612.142961780] [move_group_interface]: Planning request complete!
+[INFO] [1785399612.143851708] [move_group_interface]: time taken to generate plan: 0.0117292 seconds
+[INFO] [1785399612.144215306] [move_group_interface]: Execute request accepted
+[INFO] [1785399612.195683071] [move_group_interface]: Execute request success!
+[INFO] [1785399612.196122099] [pick_takeaway_bag]: Takeaway bag origin=(0.547, 0.037, 0.068), handle centre=(0.547, 0.037, 0.228), inserted TCP target=(0.587, 0.037, 0.225)
+[INFO] [1785399612.196149337] [pick_takeaway_bag]: 3. Planning to horizontal rear approach pose (0.567, 0.037, 0.226)
+[INFO] [1785399612.196290977] [move_group_interface]: MoveGroup action client/server ready
+[INFO] [1785399612.196625241] [move_group_interface]: Planning request accepted
+[INFO] [1785399612.223353256] [move_group_interface]: Planning request complete!
+[INFO] [1785399612.224068160] [move_group_interface]: time taken to generate plan: 0.0248481 seconds
+[INFO] [1785399612.224382031] [move_group_interface]: Execute request accepted
+[INFO] [1785399614.275999816] [move_group_interface]: Execute request success!
+[INFO] [1785399614.277078248] [pick_takeaway_bag]: 4. Probing horizontally from rear to front
+[INFO] [1785399614.278970061] [pick_takeaway_bag]: Cartesian path achieved 100.0%, error code=1
+[INFO] [1785399614.279376961] [move_group_interface]: Execute request accepted
+[INFO] [1785399615.180743883] [move_group_interface]: Execute request success!
+[INFO] [1785399615.181308137] [pick_takeaway_bag]: 5. Switching gripper to effort control
+[INFO] [1785399615.181358144] [pick_takeaway_bag]: Requesting controller switch: position -> effort
+[INFO] [1785399615.184235499] [pick_takeaway_bag]: Controller switch succeeded.
+[INFO] [1785399615.184270001] [pick_takeaway_bag]: 6. Applying 8.00 N per finger
+[INFO] [1785399617.184431075] [pick_takeaway_bag]: 6.5. Locking the closed physical grasp before lift
+[INFO] [1785399617.188290549] [pick_takeaway_bag]: Gazebo stable-grasp: Takeaway bag attached for transport.
+[WARN] [1785399617.388392375] [pick_takeaway_bag]: 7. MoveIt virtual attachment disabled for physical-grasp diagnosis.
+[INFO] [1785399617.388416540] [pick_takeaway_bag]: 8. Directly lifting vertically 0.200 m to bag-bottom Z=0.268 at velocity scale=0.100, acceleration scale=0.010
+[INFO] [1785399617.442458686] [pick_takeaway_bag]: Cartesian path achieved 75.0%, error code=1
+[ERROR] [1785399617.442481175] [pick_takeaway_bag]: Cartesian path incomplete; trajectory will not be executed.
+[ERROR] [1785399617.442501010] [pick_takeaway_bag]: Lift motion failed.
+[INFO] [1785399617.542642578] [pick_takeaway_bag]: Requesting controller switch: effort -> position
+[INFO] [1785399617.546539977] [pick_takeaway_bag]: Controller switch succeeded.
+[INFO] [1785399617.548074687] [pick_takeaway_bag]: Gazebo stable-grasp: Takeaway bag detached for release.

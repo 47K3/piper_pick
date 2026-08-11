@@ -1,0 +1,79 @@
+piper_active_observation:
+  ros__parameters:
+    use_sim_time: true
+    raw_marker_topic: /aruco_single/pose
+    camera_frame: camera_color_optical_frame
+    stable_target_topic: /takeaway_perception/handle_pose_base
+    target_topic: /piper_active_observation/target
+    perception_reset_service: /aruco_handle_pose/reset_filter
+    status_topic: /piper_active_observation/status
+    camera_collision_object_id: piper_d435_collision
+    raw_marker_timeout: 0.50
+    stable_target_max_age: 1.0
+    minimum_marker_depth: 0.10
+    perception_reset_timeout_seconds: 8.0
+    # At every completed search pose, clear motion samples and wait for a
+    # stable filtered target.  Motion-time detections never interrupt travel.
+    waypoint_dwell_seconds: 4.0
+    planning_time: 8.0
+    planning_attempts: 10
+    velocity_scaling_factor: 0.06
+    acceleration_scaling_factor: 0.01
+    physical_joint_limit_inset: 0.0005
+    max_scan_cycles: 1
+    safe_park_joints: [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
+    safe_park_tolerance: 0.08
+
+    # Gazebo-only four-row raster. Neutral waypoints avoid a direct
+    # full-width sweep, and the final waypoint returns to safe_park.
+    scan_waypoints:
+      [0.0,   0.10, -0.10, 0.0,  0.00, 0.0,
+       -0.90, 0.10, -0.10, 0.0,  0.00, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.00, 0.0,
+       0.90,  0.10, -0.10, 0.0,  0.00, 0.0,
+       0.0,   0.10, -0.10, 0.0, -0.55, 0.0,
+       -0.75, 0.10, -0.10, 0.0, -0.55, 0.0,
+       0.0,   0.10, -0.10, 0.0, -0.55, 0.0,
+       0.75,  0.10, -0.10, 0.0, -0.55, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.55, 0.0,
+       -0.75, 0.10, -0.10, 0.0,  0.55, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.55, 0.0,
+       0.75,  0.10, -0.10, 0.0,  0.55, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.95, 0.0,
+       -0.65, 0.10, -0.10, 0.0,  0.95, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.95, 0.0,
+       0.65,  0.10, -0.10, 0.0,  0.95, 0.0,
+       0.0,   0.10, -0.10, 0.0,  0.35, 0.0]
+
+piper_camera_collision_model:
+  ros__parameters:
+    use_sim_time: true
+    parent_link: link6
+    camera_x: -0.095132495458
+    camera_y: 0.012920259279
+    camera_z: 0.054793960284
+    camera_qx: -0.005204711301
+    camera_qy: -0.546972678233
+    camera_qz: 0.027921389254
+    camera_qw: 0.836668510384
+    camera_size_x: 0.040
+    camera_size_y: 0.100
+    camera_size_z: 0.040
+    add_table: false
+
+sim_active_observation_starter:
+  ros__parameters:
+    use_sim_time: true
+    controller_action: /arm_controller/follow_joint_trajectory
+    observation_start_service: /piper_active_observation/start
+    scene_ready_service: /piper_wide_scene/ready
+    scene_arm_parked_service: /piper_wide_scene/arm_parked
+    safe_park_joints: [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
+    motion_duration_seconds: 3.0
+    wait_timeout_seconds: 90.0
+    joint_states_topic: /joint_states
+    safe_park_tolerance: 0.03
+    safe_park_stable_samples: 5
+    joint_states_max_age_seconds: 1.0
+    action_response_timeout_seconds: 5.0
+    safe_park_verification_timeout_seconds: 15.0

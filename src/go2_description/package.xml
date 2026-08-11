@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>go2_description</name>
+  <version>1.0.0</version>
+
+  <description>
+    ROS 2 packaging for the official Unitree Go2 URDF and DAE meshes.
+  </description>
+
+  <maintainer email="47K3@users.noreply.github.com">47K3</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+    <architecture_independent/>
+  </export>
+</package>

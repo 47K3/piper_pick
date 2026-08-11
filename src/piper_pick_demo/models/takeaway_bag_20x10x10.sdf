@@ -1,0 +1,223 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="takeaway_bag_20x10x10">
+    <static>false</static>
+    <allow_auto_disable>false</allow_auto_disable>
+
+    <!--
+      Compact bag body: 0.20 x 0.10 x 0.10 m (length x depth x height).
+      The model origin is at the centre of the bottom face. The segmented
+      arch handle retains the original grasp height so the same calibrated
+      approach and lift poses can be used for a controlled comparison.
+    -->
+    <link name="bag_link">
+      <self_collide>false</self_collide>
+      <velocity_decay>
+        <linear>0.02</linear>
+        <angular>0.02</angular>
+      </velocity_decay>
+
+      <inertial>
+        <pose>0 0 0.050 0 0 0</pose>
+        <mass>0.300</mass>
+        <!-- Box inertia for a 300 g, 0.20 x 0.10 x 0.10 m bag body. -->
+        <inertia>
+          <ixx>0.0005000</ixx>
+          <iyy>0.0012500</iyy>
+          <izz>0.0012500</izz>
+          <ixy>0.0</ixy>
+          <ixz>0.0</ixz>
+          <iyz>0.0</iyz>
+        </inertia>
+      </inertial>
+
+      <visual name="bag_visual">
+        <pose>0 0 0.050 0 0 0</pose>
+        <geometry><box><size>0.200 0.100 0.100</size></box></geometry>
+        <material>
+          <ambient>0.92 0.55 0.12 1</ambient>
+          <diffuse>0.92 0.55 0.12 1</diffuse>
+          <specular>0.08 0.08 0.08 1</specular>
+        </material>
+      </visual>
+
+      <!--
+        A 5 cm ArUco 582 marker is attached to the camera-facing body wall.
+        The 7 cm plane includes the printed 1 cm white margin.  Its black
+        marker remains inside the 10 cm-high bag body (Z=0.05..0.10 m).
+        With the default bag yaw=pi/2, local +Y faces the wrist camera.
+      -->
+      <visual name="body_marker_582_visual">
+        <cast_shadows>false</cast_shadows>
+        <pose>0 0.0505 0.075 -1.57079632679 0 0</pose>
+        <geometry>
+          <plane>
+            <normal>0 0 1</normal>
+            <size>0.070 0.070</size>
+          </plane>
+        </geometry>
+        <material>
+          <script>
+            <uri>model://aruco_marker_582/materials/scripts</uri>
+            <uri>model://aruco_marker_582/materials/textures</uri>
+            <name>Aruco/Marker582</name>
+          </script>
+        </material>
+      </visual>
+
+      <collision name="bag_collision">
+        <!--
+          The rigid collision core is inset by 1 cm on every side. Its upper
+          surface is 2 cm below the visual top, approximating a compliant bag
+          wall and giving the gripper rails clearance around the handle.
+        -->
+        <pose>0 0 0.040 0 0 0</pose>
+        <geometry><box><size>0.180 0.080 0.080</size></box></geometry>
+        <surface>
+          <friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction>
+          <bounce><restitution_coefficient>0.05</restitution_coefficient></bounce>
+          <contact>
+            <ode><kp>1000000</kp><kd>1</kd><max_vel>0.05</max_vel></ode>
+          </contact>
+        </surface>
+      </collision>
+
+      <!-- Nine overlapping segments approximate an 0.11 m-wide arch. -->
+      <visual name="handle_visual_1">
+        <pose>0.053342 0 0.114406 0 -0.174533 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_1">
+        <pose>0.053342 0 0.114406 0 -0.174533 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_2">
+        <pose>0.046908 0 0.132082 0 -0.523599 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_2">
+        <pose>0.046908 0 0.132082 0 -0.523599 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_3">
+        <pose>0.034816 0 0.146492 0 -0.872665 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_3">
+        <pose>0.034816 0 0.146492 0 -0.872665 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_4">
+        <pose>0.018525 0 0.155898 0 -1.221730 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_4">
+        <pose>0.018525 0 0.155898 0 -1.221730 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <!-- The central flat strap is the intended anti-rotation grasp patch. -->
+      <visual name="handle_visual_5">
+        <pose>0 0 0.159164 0 0 0</pose>
+        <geometry><box><size>0.019101 0.018 0.008</size></box></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_5">
+        <pose>0 0 0.159164 0 0 0</pose>
+        <geometry><box><size>0.019101 0.018 0.008</size></box></geometry>
+        <max_contacts>20</max_contacts>
+        <surface>
+          <friction>
+            <!--
+              The fingers pinch the flat strap along an axis that is almost
+              vertical. Translational mu alone provides little resistance to
+              spinning about that contact normal, so model the finite pad area
+              explicitly with ODE torsional friction.
+            -->
+            <torsional>
+              <coefficient>10.0</coefficient>
+              <use_patch_radius>true</use_patch_radius>
+              <patch_radius>0.006</patch_radius>
+              <ode><slip>0.0</slip></ode>
+            </torsional>
+            <ode><mu>10.0</mu><mu2>10.0</mu2></ode>
+          </friction>
+          <contact>
+            <ode><kp>1000000</kp><kd>100</kd><max_vel>0.01</max_vel><min_depth>0.001</min_depth></ode>
+          </contact>
+        </surface>
+      </collision>
+
+      <visual name="handle_visual_6">
+        <pose>-0.018525 0 0.155898 0 -1.919862 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_6">
+        <pose>-0.018525 0 0.155898 0 -1.919862 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_7">
+        <pose>-0.034816 0 0.146492 0 -2.268928 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_7">
+        <pose>-0.034816 0 0.146492 0 -2.268928 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_8">
+        <pose>-0.046908 0 0.132082 0 -2.617994 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_8">
+        <pose>-0.046908 0 0.132082 0 -2.617994 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_9">
+        <pose>-0.053342 0 0.114406 0 -2.967060 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_9">
+        <pose>-0.053342 0 0.114406 0 -2.967060 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+    </link>
+
+    <!--
+      Gazebo's point-contact solver cannot provide reliable force closure for
+      a thin suspended handle. The pick node enables this fixed joint after
+      the fingers have physically closed and held force for two seconds, and
+      disables it again before opening at the receiving platform.
+    -->
+    <plugin name="stable_grasp" filename="libstable_grasp_plugin.so">
+      <ros>
+        <namespace>/takeaway_bag</namespace>
+      </ros>
+      <parent_model>piper</parent_model>
+      <parent_link>link6</parent_link>
+      <child_link>bag_link</child_link>
+      <max_attach_distance>0.30</max_attach_distance>
+    </plugin>
+  </model>
+</sdf>

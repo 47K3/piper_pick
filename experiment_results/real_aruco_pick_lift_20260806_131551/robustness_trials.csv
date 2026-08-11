@@ -1,0 +1,13 @@
+trial_id,delta_x_m,delta_y_m,delta_yaw_deg,lift_height_m,gripper_force_n,gripper_model_open_m,grasp_pitch_rad,lift_pitch_offset_rad,result,failed_stage,measured_x_m,measured_y_m,measured_z_m,notes
+baseline_repeat,0.00,0.00,0,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+x_minus_03,-0.03,0.00,0,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+x_plus_03,0.03,0.00,0,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+y_minus_03,0.00,-0.03,0,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+y_plus_03,0.00,0.03,0,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+yaw_minus_10,0.00,0.00,-10,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+yaw_plus_10,0.00,0.00,10,0.05,1.0,0.020,2.10,-0.10,pending,,,,,
+lift_03,0.00,0.00,0,0.03,1.0,0.020,2.10,-0.10,pending,,,,,
+lift_07,0.00,0.00,0,0.07,1.0,0.020,2.10,-0.10,pending,,,,,
+force_08,0.00,0.00,0,0.05,0.8,0.020,2.10,-0.10,pending,,,,,
+force_12,0.00,0.00,0,0.05,1.2,0.020,2.10,-0.10,pending,,,,,
+open_017,0.00,0.00,0,0.05,1.0,0.017,2.10,-0.10,pending,,,,,

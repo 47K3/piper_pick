@@ -1,0 +1,9 @@
+repositories:
+  src/aruco_ros:
+    type: git
+    url: https://github.com/pal-robotics/aruco_ros.git
+    version: 86a0bbb76c935095334ba31682f0246efb44e148
+  src/handeye_calibration_ros:
+    type: git
+    url: https://github.com/agilexrobotics/handeye_calibration_ros.git
+    version: f2ef3ea3a1e7df00b830a9d3600aa4143342e6f8

@@ -5,6 +5,93 @@
 
 [EN](README(EN).MD)
 
+## Go2 载台外卖袋抓取放置实验
+
+本分支提供完整的 Gazebo Classic 仿真实验：Piper 安装在静态 Unitree Go2
+平台上，从可变高度取件台抓取一个 20 cm × 10 cm × 10 cm、300 g 的外卖袋，
+将其搬运到 Go2 左侧接收平台，释放后撤离并自动回零。详细设计、坐标约定和全部参数见
+[piper_pick_demo 实验说明](src/piper_pick_demo/README.md)。本实验是纯仿真流程，
+不需要连接 CAN 模块或真实机械臂。
+
+### 本分支的主要变更
+
+- 使用 Unitree 官方 Go2 URDF/DAE 资源，并增加贴合机身的 Piper 鞍座、支柱和安装法兰。
+- 增加可重建的取件平台、固定接收平台及 20 × 10 × 10 cm 外卖袋模型；袋体保持
+  300 g 惯量，提手使用扁平中央抓取段和增强接触摩擦。
+- 增加 Gazebo 稳定抓取插件，在物理闭合确认后为运输阶段建立可释放固定约束，
+  避免薄提手在腕部转向时从夹爪中滑落。
+- 扩展抓取节点，实现回零、预抓取、水平探入、力控夹持、20 cm 上提、三秒保持、
+  侧向搬运、接收平台释放、撤离和最终回零的完整状态序列。
+- MoveIt 场景加入 Go2、安装座和两个平台的碰撞体，修正关节限位键名，延长 KDL
+  求解时间，并移除本实验不存在的 Kinect/Octomap 传感器配置。
+- 支持袋子 X/Y/偏航角和取件平台高度的有界随机化；同一随机种子可以完整复现实验。
+- 增加场景资产、启动参数、随机化、安装路径和插件配置的自动化测试。
+- 当前搬运/放置阶段速度与加速度缩放分别为 `0.04` 和 `0.004`；20 cm 垂直上提
+  仍使用 `0.10` 和 `0.01`，以降低抓取冲击。
+
+### 构建
+
+要求 Ubuntu 22.04、ROS 2 Humble、Gazebo Classic、MoveIt 2 和 ros2_control。
+在仓库根目录执行：
+
+```bash
+source /opt/ros/humble/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install
+source install/setup.bash
+```
+
+### 启动固定位置实验
+
+每个终端都先执行 `source /opt/ros/humble/setup.bash` 和
+`source <仓库目录>/install/setup.bash`，然后按顺序启动。
+
+终端 1：启动 Gazebo、Go2、Piper、控制器和两个平台。
+
+```bash
+ros2 launch piper_pick_demo go2_piper_gazebo.launch.py
+```
+
+终端 2：等待 Gazebo 控制器就绪后启动 MoveIt 和 RViz。
+
+```bash
+ros2 launch piper_with_gripper_moveit piper_moveit.launch.py
+```
+
+终端 3：看到 MoveIt 输出 `You can start planning now!` 后运行完整实验。
+
+```bash
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=false
+```
+
+终端出现 `Pick-place-home cycle completed` 且抓取进程以状态码 0 退出，表示
+抓取、放置和回零全部完成。可用以下命令检查袋子落点和关节终态：
+
+```bash
+gz model -m takeaway_bag -p
+ros2 topic echo /joint_states --once
+```
+
+固定实验的接收平台中心为世界坐标 `(0.20, 0.50)`，顶面为 `Z=0.30 m`。
+
+### 启动可复现随机实验
+
+使用 `-1` 生成并打印一个新种子；把打印的种子传回 `random_seed` 即可复现袋子
+位置、偏航角和平台高度。
+
+```bash
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=true random_seed:=-1
+
+ros2 launch piper_pick_demo go2_takeaway_bag_pick.launch.py \
+  randomize_bag_pose:=true random_seed:=12345
+```
+
+请等待上一轮输出 `Pick-place-home cycle completed` 后再启动下一轮，避免在机械臂仍位于
+取件区域时重建平台。更多随机范围、复位命令、故障排查和参数说明见
+[实验包 README](src/piper_pick_demo/README.md)。
+
 python_version >= "3.10"
 
 Test:

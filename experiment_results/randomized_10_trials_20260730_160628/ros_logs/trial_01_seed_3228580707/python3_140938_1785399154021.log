@@ -1,0 +1,6 @@
+[INFO] [1785399154.080491101] [spawn_entity]: Spawn Entity started
+[INFO] [1785399154.080826273] [spawn_entity]: Loading entity XML from file /tmp/piper_pick_platform_xpi9d8cb.sdf
+[INFO] [1785399154.081289045] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[INFO] [1785399154.081569461] [spawn_entity]: Waiting for service /spawn_entity
+[INFO] [1785399154.085244474] [spawn_entity]: Calling service /spawn_entity
+[INFO] [1785399155.315551688] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_pickup_platform]
