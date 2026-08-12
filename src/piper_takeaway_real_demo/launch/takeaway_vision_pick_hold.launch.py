@@ -4,6 +4,7 @@ import math
 import os
 
 from ament_index_python.packages import get_package_share_directory
+import yaml
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.actions import IncludeLaunchDescription
@@ -20,6 +21,9 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 
 EXECUTION_CONFIRMATION = 'MOVE_REAL_PIPER_VISION_PICK_HOLD'
+PLATFORM_EXECUTION_CONFIRMATION = (
+    'MOVE_REAL_PIPER_VISION_PICK_PLATFORM_PLACE'
+)
 
 
 def _boolean(context, name):
@@ -38,6 +42,38 @@ def _finite_float(context, name):
     return value
 
 
+def _validate_platform_calibration(config_path):
+    if not os.path.isfile(config_path):
+        raise RuntimeError(f'demo_config is not a file: {config_path}')
+    with open(config_path, encoding='utf-8') as stream:
+        config = yaml.safe_load(stream) or {}
+    parameters = config.get('aruco_platform_pose', {}).get(
+        'ros__parameters', {}
+    )
+    if parameters.get('marker_to_top_configured') is not True:
+        raise RuntimeError(
+            'Physical platform placement is blocked before any pick motion: '
+            'aruco_platform_pose.marker_to_top_configured must be true after '
+            'the side-marker-to-top-centre transform is measured.'
+        )
+    translation = parameters.get('marker_to_top_xyz')
+    quaternion = parameters.get('marker_to_top_quaternion')
+    if (
+        not isinstance(translation, list)
+        or len(translation) != 3
+        or not all(math.isfinite(float(value)) for value in translation)
+        or math.sqrt(sum(float(value) ** 2 for value in translation)) < 0.05
+        or not isinstance(quaternion, list)
+        or len(quaternion) != 4
+        or not all(math.isfinite(float(value)) for value in quaternion)
+        or math.sqrt(sum(float(value) ** 2 for value in quaternion)) < 0.5
+    ):
+        raise RuntimeError(
+            'Physical platform placement is blocked: marker_to_top_xyz and '
+            'marker_to_top_quaternion are incomplete or invalid.'
+        )
+
+
 def _motion_task(context, task_config, demo_config):
     if not _boolean(context, 'start_motion_task'):
         return [LogInfo(msg=(
@@ -45,11 +81,21 @@ def _motion_task(context, task_config, demo_config):
             'and coordinates remain available.'
         ))]
 
+    platform_place = _boolean(context, 'platform_place')
+    required_confirmation = (
+        PLATFORM_EXECUTION_CONFIRMATION
+        if platform_place
+        else EXECUTION_CONFIRMATION
+    )
     confirmation = LaunchConfiguration('confirmation').perform(context)
-    if confirmation != EXECUTION_CONFIRMATION:
+    if confirmation != required_confirmation:
         raise RuntimeError(
             'Physical vision pick is blocked. Pass confirmation:='
-            f'{EXECUTION_CONFIRMATION} only for the execution run.'
+            f'{required_confirmation} only for the execution run.'
+        )
+    if platform_place:
+        _validate_platform_calibration(
+            LaunchConfiguration('demo_config').perform(context)
         )
 
     lift_height = _finite_float(context, 'lift_height')
@@ -135,16 +181,18 @@ def _motion_task(context, task_config, demo_config):
         'lift_pitch_offset': lift_pitch_offset,
         'reference_bag_yaw': reference_bag_yaw,
         'hold_after_lift_seconds': hold_seconds,
-        'place_after_pick': False,
+        'place_after_pick': platform_place,
         'return_to_zero_before_pick': ParameterValue(
             LaunchConfiguration('return_to_zero_before_pick'),
             value_type=bool,
         ),
         'zero_named_target': LaunchConfiguration('zero_named_target'),
-        'return_to_grasp_before_release': True,
+        'return_to_grasp_before_release': not platform_place,
         'retreat_after_pick_only': False,
         'return_to_zero_after_pick': True,
-        'attach_moveit_object': False,
+        'attach_moveit_object': platform_place,
+        'use_preset_place_joints': False if platform_place else True,
+        'perception_guided_place_after_carry': platform_place,
         'use_gazebo_grasp_lock': False,
         'gripper_force_backend': 'piper_joint_command',
     })
@@ -163,6 +211,7 @@ def _motion_task(context, task_config, demo_config):
             f'{gripper_pregrasp_open:.3f} m, release open='
             f'{gripper_release_open:.3f} m. '
             f'Lift pitch offset={lift_pitch_offset:+.3f} rad. '
+            f'Platform delivery={platform_place}. '
             'MoveIt plans directly to the calibrated ArUco-relative TCP '
             'close target. The former 20 mm Cartesian alignment and '
             'post-release Cartesian retraction are disabled, as are all '
@@ -197,6 +246,11 @@ def generate_launch_description():
         "'", LaunchConfiguration('active_observation'),
         "'.lower() in ('true', '1', 'yes', 'on') and '",
         LaunchConfiguration('start_motion_task'),
+        "'.lower() in ('true', '1', 'yes', 'on')",
+    ])
+    camera_collision_required = PythonExpression([
+        "(", active_observation_enabled, ") or '",
+        LaunchConfiguration('platform_place'),
         "'.lower() in ('true', '1', 'yes', 'on')",
     ])
     perception_input_topic = PythonExpression([
@@ -293,6 +347,22 @@ def generate_launch_description():
             'target_frame': LaunchConfiguration('target_frame'),
         }],
     )
+    platform_pose = Node(
+        package='piper_pick_demo',
+        executable='aruco_platform_pose_node.py',
+        name='aruco_platform_pose',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('platform_place')),
+        parameters=[demo_config, {
+            'use_sim_time': False,
+            'marker_id': ParameterValue(
+                LaunchConfiguration('marker_id'),
+                value_type=int,
+            ),
+            'target_frame': LaunchConfiguration('target_frame'),
+            'image_topic': LaunchConfiguration('image_topic'),
+        }],
+    )
     pick_input = Node(
         package='piper_pick_demo',
         executable='takeaway_pick_input_node.py',
@@ -326,7 +396,7 @@ def generate_launch_description():
         executable='piper_camera_collision_model',
         name='piper_camera_collision_model',
         output='screen',
-        condition=IfCondition(active_observation_enabled),
+        condition=IfCondition(camera_collision_required),
         parameters=[demo_config],
     )
     active_observation = Node(
@@ -362,6 +432,15 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('enable_depth', default_value='false'),
         DeclareLaunchArgument('start_motion_task', default_value='false'),
+        DeclareLaunchArgument(
+            'platform_place',
+            default_value='false',
+            description=(
+                'After dynamic carry, scan for one unambiguous ArUco 582 '
+                'on a calibrated rectangular platform and place the bag. '
+                'Requires a dedicated execution confirmation token.'
+            ),
+        ),
         DeclareLaunchArgument(
             'active_observation',
             default_value='true',
@@ -423,9 +502,10 @@ def generate_launch_description():
             'gripper_release_open',
             default_value='0.020',
             description=(
-                'Single-jaw MoveIt opening used only after lowering the bag. '
-                'It must equal gripper_pregrasp_open; with the PiPER driver '
-                'multiplier of 2, 0.020 m is about 40 mm total opening.'
+                'Normal single-jaw opening restored after platform handle '
+                'extraction. It must equal gripper_pregrasp_open; the '
+                'supported platform release first uses the calibrated '
+                'smaller extraction width from the motion profile.'
             ),
         ),
         # For the low real platform, select the robot-facing insertion side
@@ -457,6 +537,7 @@ def generate_launch_description():
         realsense,
         detector,
         handle_pose,
+        platform_pose,
         pick_input,
         coordinator,
         TimerAction(period=2.0, actions=[camera_collision]),

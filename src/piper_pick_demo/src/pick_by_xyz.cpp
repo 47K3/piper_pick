@@ -21,7 +21,9 @@
 #include <Eigen/Geometry>
 
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
 
+#include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <controller_manager_msgs/srv/switch_controller.hpp>
 
 #include <geometry_msgs/msg/pose.hpp>
@@ -41,7 +43,9 @@
 #include <moveit_msgs/msg/joint_constraint.hpp>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <moveit_msgs/srv/get_position_ik.hpp>
+#include <moveit_msgs/srv/get_state_validity.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
+#include <trajectory_msgs/msg/joint_trajectory_point.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -52,6 +56,10 @@ using namespace std::chrono_literals;
 
 using MoveGroupInterface =
     moveit::planning_interface::MoveGroupInterface;
+using FollowJointTrajectory =
+    control_msgs::action::FollowJointTrajectory;
+using FollowJointTrajectoryClient =
+    rclcpp_action::Client<FollowJointTrajectory>;
 
 struct BoxObstacle
 {
@@ -93,8 +101,86 @@ struct CarryTrajectoryMetrics
     double maximum_joint6_velocity{0.0};
     double maximum_joint6_acceleration{0.0};
     double total_joint_motion{0.0};
+    double endpoint_tcp_y{0.0};
+    double joint6_target_error{0.0};
     double minimum_vertical_alignment{1.0};
     double maximum_vertical_tilt{0.0};
+};
+
+class PlatformPoseInbox
+{
+public:
+    void store(const geometry_msgs::msg::PoseStamped& message)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        latest_ = message;
+    }
+
+    void clear()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        latest_.reset();
+    }
+
+    std::optional<geometry_msgs::msg::PoseStamped> takeFresh(
+        const rclcpp::Time& now,
+        const std::string& expected_frame,
+        double maximum_age)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!latest_)
+        {
+            return std::nullopt;
+        }
+        auto message = *latest_;
+        latest_.reset();
+        std::string frame = message.header.frame_id;
+        if (!frame.empty() && frame.front() == '/')
+        {
+            frame.erase(frame.begin());
+        }
+        std::string normalized_expected = expected_frame;
+        if (!normalized_expected.empty() &&
+            normalized_expected.front() == '/')
+        {
+            normalized_expected.erase(normalized_expected.begin());
+        }
+        if (frame != normalized_expected)
+        {
+            return std::nullopt;
+        }
+        const auto& pose = message.pose;
+        const std::vector<double> values{
+            pose.position.x,
+            pose.position.y,
+            pose.position.z,
+            pose.orientation.x,
+            pose.orientation.y,
+            pose.orientation.z,
+            pose.orientation.w
+        };
+        if (!std::all_of(
+                values.begin(), values.end(),
+                [](double value) { return std::isfinite(value); }))
+        {
+            return std::nullopt;
+        }
+        const rclcpp::Time stamp(message.header.stamp);
+        if (stamp.nanoseconds() == 0)
+        {
+            return std::nullopt;
+        }
+        const double age = (now - stamp).seconds();
+        if (age < -0.10 || age > maximum_age)
+        {
+            return std::nullopt;
+        }
+        return message;
+    }
+
+private:
+    std::mutex mutex_;
+    std::optional<geometry_msgs::msg::PoseStamped> latest_;
 };
 
 enum class SupervisedDecision
@@ -599,6 +685,36 @@ static moveit_msgs::msg::CollisionObject makeCylinderObstacle(
     return object;
 }
 
+static moveit_msgs::msg::CollisionObject makePlatformFromTopPose(
+    const geometry_msgs::msg::PoseStamped& top_pose,
+    double size_x,
+    double size_y,
+    double size_z)
+{
+    moveit_msgs::msg::CollisionObject object;
+    object.header = top_pose.header;
+    object.id = "perceived_drop_platform";
+
+    shape_msgs::msg::SolidPrimitive primitive;
+    primitive.type = shape_msgs::msg::SolidPrimitive::BOX;
+    primitive.dimensions = {size_x, size_y, size_z};
+
+    geometry_msgs::msg::Pose centre = top_pose.pose;
+    tf2::Quaternion orientation;
+    tf2::fromMsg(top_pose.pose.orientation, orientation);
+    orientation.normalize();
+    const tf2::Vector3 normal = tf2::quatRotate(
+        orientation, tf2::Vector3(0.0, 0.0, 1.0));
+    centre.position.x -= normal.x() * size_z / 2.0;
+    centre.position.y -= normal.y() * size_z / 2.0;
+    centre.position.z -= normal.z() * size_z / 2.0;
+
+    object.primitives.push_back(primitive);
+    object.primitive_poses.push_back(centre);
+    object.operation = moveit_msgs::msg::CollisionObject::ADD;
+    return object;
+}
+
 static bool applyMountedSceneCollisionGeometry(
     moveit::planning_interface::PlanningSceneInterface& scene,
     const BoxObstacle& go2_body,
@@ -941,6 +1057,51 @@ static bool planAndExecutePose(
         arm_joint_target[joint_name] = value->second;
     }
 
+    constexpr double maximum_joint6_limit_adjustment = 0.06;
+    constexpr double physical_limit_inset = 0.0005;
+    const auto& physical_limits = physicalPiperJointLimits();
+    for (auto& [joint_name, value] : arm_joint_target)
+    {
+        const auto limits = physical_limits.find(joint_name);
+        if (limits == physical_limits.end())
+        {
+            return false;
+        }
+        const double lower = limits->second.first + physical_limit_inset;
+        const double upper = limits->second.second - physical_limit_inset;
+        if (value >= lower && value <= upper)
+        {
+            continue;
+        }
+        const double adjusted = std::clamp(value, lower, upper);
+        const double adjustment = std::abs(adjusted - value);
+        if (joint_name != "joint6" ||
+            adjustment > maximum_joint6_limit_adjustment)
+        {
+            RCLCPP_ERROR(
+                rclcpp::get_logger("pick_takeaway_bag"),
+                "Collision-aware IK returned %s=%.3f rad outside the "
+                "physical [%.3f, %.3f] rad envelope; refusing to alter "
+                "a non-wrist or large-limit solution.",
+                joint_name.c_str(),
+                value,
+                lower,
+                upper);
+            return false;
+        }
+        RCLCPP_WARN(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Collision-aware IK returned joint6=%.3f rad, %.3f rad "
+            "outside the inset physical wrist limit. Clamping only "
+            "joint6 to %.3f rad; TCP position is unchanged and wrist "
+            "roll changes by at most %.3f rad.",
+            value,
+            adjustment,
+            adjusted,
+            maximum_joint6_limit_adjustment);
+        value = adjusted;
+    }
+
     RCLCPP_INFO(
         rclcpp::get_logger("pick_takeaway_bag"),
         "Collision-aware IK selected approach joints: "
@@ -1210,6 +1371,67 @@ static bool trajectoryPreservesVerticalGripper(
     return true;
 }
 
+static bool trajectoryMaintainsDownwardReleaseFingertips(
+    MoveGroupInterface& group,
+    const moveit_msgs::msg::RobotTrajectory& trajectory,
+    const tf2::Vector3& platform_normal,
+    double minimum_downward_angle)
+{
+    const auto reference_state = group.getCurrentState(2.0);
+    if (!reference_state || platform_normal.length2() < 1.0e-12)
+    {
+        return false;
+    }
+
+    robot_trajectory::RobotTrajectory decoded(
+        group.getRobotModel(),
+        group.getName());
+    decoded.setRobotTrajectoryMsg(*reference_state, trajectory);
+    if (decoded.empty())
+    {
+        return false;
+    }
+
+    const Eigen::Vector3d normal(
+        platform_normal.x(),
+        platform_normal.y(),
+        platform_normal.z());
+    double minimum_fingertip_downward_component = 1.0;
+    double minimum_opening_axis_alignment = 1.0;
+    for (std::size_t index = 0;
+         index < decoded.getWayPointCount();
+         ++index)
+    {
+        const Eigen::Isometry3d& transform =
+            decoded.getWayPoint(index).getGlobalLinkTransform(
+                "tcp_link");
+        minimum_fingertip_downward_component = std::min(
+            minimum_fingertip_downward_component,
+            -normal.dot(transform.rotation().col(2)));
+        minimum_opening_axis_alignment = std::min(
+            minimum_opening_axis_alignment,
+            normal.dot(transform.rotation().col(1)));
+    }
+
+    const double required_downward_component =
+        std::sin(minimum_downward_angle);
+    const double required_opening_axis_alignment =
+        std::cos(minimum_downward_angle + 0.03);
+    RCLCPP_INFO(
+        rclcpp::get_logger("pick_takeaway_bag"),
+        "Release fingertip check: minimum downward local-Z/platform-normal "
+        "component=%.5f (required %.5f), minimum vertical opening-axis "
+        "alignment=%.5f (required %.5f).",
+        minimum_fingertip_downward_component,
+        required_downward_component,
+        minimum_opening_axis_alignment,
+        required_opening_axis_alignment);
+    return minimum_fingertip_downward_component >=
+            required_downward_component - 1.0e-4 &&
+        minimum_opening_axis_alignment >=
+            required_opening_axis_alignment - 1.0e-4;
+}
+
 static std::optional<CarryTrajectoryMetrics> evaluateCarryTrajectory(
     MoveGroupInterface& group,
     const moveit_msgs::msg::RobotTrajectory& trajectory)
@@ -1324,6 +1546,8 @@ static std::optional<CarryTrajectoryMetrics> evaluateCarryTrajectory(
         metrics.minimum_vertical_alignment,
         -1.0,
         1.0));
+    metrics.endpoint_tcp_y = decoded.getLastWayPoint()
+        .getGlobalLinkTransform("tcp_link").translation().y();
     return metrics;
 }
 
@@ -1404,34 +1628,6 @@ static std::vector<double> insertionDepthCandidates(
     return candidates;
 }
 
-static double wrappedAngle(double angle)
-{
-    constexpr double two_pi = 6.28318530717958647692;
-    return std::remainder(angle, two_pi);
-}
-
-static geometry_msgs::msg::Quaternion verticalCarryOrientation(
-    double horizontal_tool_yaw)
-{
-    const double sine = std::sin(horizontal_tool_yaw);
-    const double cosine = std::cos(horizontal_tool_yaw);
-    Eigen::Matrix3d rotation;
-    // tcp_link local Y is the physical finger-opening axis.  Keep it on
-    // base_link +Z while local Z remains horizontal.  The only free
-    // orientation component is then rotation about base_link Z.
-    rotation.col(0) = Eigen::Vector3d(-sine, cosine, 0.0);
-    rotation.col(1) = Eigen::Vector3d(0.0, 0.0, 1.0);
-    rotation.col(2) = Eigen::Vector3d(cosine, sine, 0.0);
-    Eigen::Quaterniond quaternion(rotation);
-    quaternion.normalize();
-    geometry_msgs::msg::Quaternion result;
-    result.x = quaternion.x();
-    result.y = quaternion.y();
-    result.z = quaternion.z();
-    result.w = quaternion.w();
-    return result;
-}
-
 static double minimumPhysicalJointMargin(
     const std::map<std::string, double>& target)
 {
@@ -1453,7 +1649,7 @@ static double minimumPhysicalJointMargin(
     return minimum_margin;
 }
 
-static bool planDynamicVerticalCarry(
+static bool planDynamicPlanarCarry(
     MoveGroupInterface& arm,
     const rclcpp::Node::SharedPtr& node,
     const rclcpp::Client<
@@ -1464,15 +1660,17 @@ static bool planDynamicVerticalCarry(
     const std::vector<std::string>& arm_joint_names,
     const std::vector<double>& carry_reference_joints,
     const std::map<std::string, double>& carry_reference_target,
-    double yaw_search_range,
-    double yaw_search_step,
+    double orientation_tilt_range,
+    double orientation_tilt_step,
+    double joint6_target,
+    double joint6_target_tolerance,
+    double maximum_abs_tcp_y,
     double ik_timeout_seconds,
     double minimum_joint_limit_margin,
     double maximum_total_joint_motion,
     double maximum_joint6_delta,
     double maximum_joint6_velocity,
     double maximum_joint6_acceleration,
-    double maximum_vertical_tilt,
     double maximum_tcp_radius,
     double minimum_tcp_z,
     double maximum_tcp_z,
@@ -1542,97 +1740,98 @@ static bool planDynamicVerticalCarry(
         return false;
     }
 
-    Eigen::Quaterniond grasp_quaternion(
-        grasp_pose.orientation.w,
-        grasp_pose.orientation.x,
-        grasp_pose.orientation.y,
-        grasp_pose.orientation.z);
-    grasp_quaternion.normalize();
-    const Eigen::Matrix3d grasp_rotation =
-        grasp_quaternion.toRotationMatrix();
-    const Eigen::Vector3d grasp_tool_axis =
-        grasp_rotation.col(2);
-    const double grasp_horizontal_norm = std::hypot(
-        grasp_tool_axis.x(),
-        grasp_tool_axis.y());
-    const Eigen::Vector3d reference_tool_axis =
-        reference_transform.rotation().col(2);
-    const double reference_yaw = std::atan2(
-        reference_tool_axis.y(),
-        reference_tool_axis.x());
-    const double center_yaw =
-        grasp_horizontal_norm > 1.0e-6
-            ? std::atan2(
-                grasp_tool_axis.y(),
-                grasp_tool_axis.x())
-            : reference_yaw;
-
-    std::vector<double> yaw_candidates;
-    const auto add_yaw = [&yaw_candidates](double yaw)
+    if (std::abs(carry_pose.position.y) > maximum_abs_tcp_y)
     {
-        const double normalized = wrappedAngle(yaw);
-        const bool duplicate = std::any_of(
-            yaw_candidates.begin(),
-            yaw_candidates.end(),
-            [normalized](double existing)
-            {
-                return std::abs(wrappedAngle(
-                    existing - normalized)) < 1.0e-4;
-            });
-        if (!duplicate)
-        {
-            yaw_candidates.push_back(normalized);
-        }
-    };
-    add_yaw(center_yaw);
-    for (double offset = yaw_search_step;
-         offset <= yaw_search_range + 1.0e-9;
-         offset += yaw_search_step)
-    {
-        add_yaw(center_yaw + std::min(offset, yaw_search_range));
-        add_yaw(center_yaw - std::min(offset, yaw_search_range));
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Dynamic carry reference TCP y=%.3f m is outside the "
+            "configured base XOZ-plane band |y|<=%.3f m.",
+            carry_pose.position.y,
+            maximum_abs_tcp_y);
+        return false;
     }
-    add_yaw(center_yaw + yaw_search_range);
-    add_yaw(center_yaw - yaw_search_range);
-    add_yaw(reference_yaw);
+
+    Eigen::Quaterniond reference_orientation(
+        reference_transform.rotation());
+    reference_orientation.normalize();
+    std::vector<double> tilt_candidates{0.0};
+    for (double magnitude = orientation_tilt_step;
+         magnitude <= orientation_tilt_range + 1.0e-9;
+         magnitude += orientation_tilt_step)
+    {
+        const double bounded = std::min(
+            magnitude, orientation_tilt_range);
+        tilt_candidates.push_back(bounded);
+        tilt_candidates.push_back(-bounded);
+    }
 
     bool found = false;
     double best_score = std::numeric_limits<double>::infinity();
-    double selected_yaw = reference_yaw;
+    double selected_tilt = 0.0;
     for (std::size_t candidate_index = 0;
-         candidate_index < yaw_candidates.size();
+         candidate_index < tilt_candidates.size();
          ++candidate_index)
     {
-        const double yaw = yaw_candidates[candidate_index];
-        carry_pose.orientation = verticalCarryOrientation(yaw);
+        const double tilt = tilt_candidates[candidate_index];
+        std::optional<std::map<std::string, double>> target;
+        if (candidate_index == 0)
+        {
+            // The taught compact posture already has joint6=+pi/2 and its
+            // TCP lies within a few millimetres of the base XOZ plane.  Use
+            // it directly before asking IK to alter any wrist orientation.
+            target = carry_reference_target;
+        }
+        else
+        {
+            const Eigen::Quaterniond candidate_orientation =
+                reference_orientation * Eigen::Quaterniond(
+                    Eigen::AngleAxisd(
+                        tilt, Eigen::Vector3d::UnitX()));
+            carry_pose.orientation.x = candidate_orientation.x();
+            carry_pose.orientation.y = candidate_orientation.y();
+            carry_pose.orientation.z = candidate_orientation.z();
+            carry_pose.orientation.w = candidate_orientation.w();
 
-        std::map<std::string, double> ik_seed =
-            carry_reference_target;
-        const auto joint6_limits =
-            physicalPiperJointLimits().at("joint6");
-        ik_seed["joint6"] = std::clamp(
-            carry_reference_joints[5] +
-                wrappedAngle(yaw - reference_yaw),
-            joint6_limits.first + minimum_joint_limit_margin,
-            joint6_limits.second - minimum_joint_limit_margin);
-
-        const auto target = requestCollisionAwareIKTarget(
-            node,
-            ik_client,
-            arm.getName(),
-            carry_pose,
-            "tcp_link",
-            ik_seed,
-            ik_timeout_seconds);
+            std::map<std::string, double> ik_seed =
+                carry_reference_target;
+            ik_seed["joint6"] = joint6_target;
+            target = requestCollisionAwareIKTarget(
+                node,
+                ik_client,
+                arm.getName(),
+                carry_pose,
+                "tcp_link",
+                ik_seed,
+                ik_timeout_seconds);
+        }
         if (!target)
         {
             RCLCPP_INFO(
                 node->get_logger(),
-                "Dynamic carry candidate %zu/%zu yaw=%.3f: no "
+                "Dynamic carry candidate %zu/%zu local-X tilt=%+.3f: no "
                 "collision-aware IK.",
                 candidate_index + 1,
-                yaw_candidates.size(),
-                yaw);
+                tilt_candidates.size(),
+                tilt);
+            continue;
+        }
+
+        const double joint6_error = std::abs(
+            target->at("joint6") - joint6_target);
+        if (joint6_error > joint6_target_tolerance + 1.0e-6)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Dynamic carry candidate %zu/%zu tilt=%+.3f rejected: "
+                "joint6 %.3f differs from target %.3f by %.3f rad "
+                "(max %.3f).",
+                candidate_index + 1,
+                tilt_candidates.size(),
+                tilt,
+                target->at("joint6"),
+                joint6_target,
+                joint6_error,
+                joint6_target_tolerance);
             continue;
         }
 
@@ -1642,11 +1841,11 @@ static bool planDynamicVerticalCarry(
         {
             RCLCPP_INFO(
                 node->get_logger(),
-                "Dynamic carry candidate %zu/%zu yaw=%.3f rejected: "
+                "Dynamic carry candidate %zu/%zu tilt=%+.3f rejected: "
                 "joint-limit margin %.3f rad < %.3f rad.",
                 candidate_index + 1,
-                yaw_candidates.size(),
-                yaw,
+                tilt_candidates.size(),
+                tilt,
                 joint_limit_margin,
                 minimum_joint_limit_margin);
             continue;
@@ -1660,7 +1859,7 @@ static bool planDynamicVerticalCarry(
         {
             continue;
         }
-        const auto metrics = evaluateCarryTrajectory(
+        auto metrics = evaluateCarryTrajectory(
             arm,
             candidate_plan.trajectory_);
         if (!metrics)
@@ -1668,8 +1867,9 @@ static bool planDynamicVerticalCarry(
             continue;
         }
 
-        if (metrics->maximum_vertical_tilt >
-                maximum_vertical_tilt + 1.0e-6 ||
+        metrics->joint6_target_error = joint6_error;
+        if (std::abs(metrics->endpoint_tcp_y) >
+                maximum_abs_tcp_y + 1.0e-6 ||
             metrics->maximum_joint6_delta >
                 maximum_joint6_delta + 1.0e-6 ||
             metrics->maximum_joint6_velocity >
@@ -1681,13 +1881,14 @@ static bool planDynamicVerticalCarry(
         {
             RCLCPP_INFO(
                 node->get_logger(),
-                "Dynamic carry candidate %zu/%zu yaw=%.3f rejected: "
-                "tilt=%.3f, joint6 delta/vel/acc=%.3f/%.3f/%.3f, "
-                "joint motion=%.3f.",
+                "Dynamic carry candidate %zu/%zu tilt=%+.3f rejected: "
+                "TCP y=%+.3f, joint6 target error/delta/vel/acc="
+                "%.3f/%.3f/%.3f/%.3f, joint motion=%.3f.",
                 candidate_index + 1,
-                yaw_candidates.size(),
-                yaw,
-                metrics->maximum_vertical_tilt,
+                tilt_candidates.size(),
+                tilt,
+                metrics->endpoint_tcp_y,
+                metrics->joint6_target_error,
                 metrics->maximum_joint6_delta,
                 metrics->maximum_joint6_velocity,
                 metrics->maximum_joint6_acceleration,
@@ -1705,32 +1906,43 @@ static bool planDynamicVerticalCarry(
                 carry_reference_joints[index]);
         }
         const double score =
-            10.0 * metrics->maximum_vertical_tilt +
+            30.0 * std::abs(metrics->endpoint_tcp_y) +
+            8.0 * metrics->joint6_target_error +
             1.5 * metrics->maximum_joint6_delta +
             0.15 * metrics->total_joint_motion +
             0.10 * reference_distance -
             0.05 * joint_limit_margin;
         RCLCPP_INFO(
             node->get_logger(),
-            "Dynamic carry candidate %zu/%zu yaw=%.3f accepted: "
-            "score=%.3f, tilt=%.3f, joint6 delta=%.3f, margin=%.3f, "
-            "joint motion=%.3f.",
+            "Dynamic carry candidate %zu/%zu tilt=%+.3f accepted: "
+            "score=%.3f, TCP y=%+.3f, joint6 end/error/delta="
+            "%.3f/%.3f/%.3f, margin=%.3f, joint motion=%.3f.",
             candidate_index + 1,
-            yaw_candidates.size(),
-            yaw,
+            tilt_candidates.size(),
+            tilt,
             score,
-            metrics->maximum_vertical_tilt,
+            metrics->endpoint_tcp_y,
+            metrics->joint6_end,
+            metrics->joint6_target_error,
             metrics->maximum_joint6_delta,
             joint_limit_margin,
             metrics->total_joint_motion);
-        if (!found || score < best_score)
+        if (candidate_index == 0 || !found || score < best_score)
         {
             found = true;
             best_score = score;
-            selected_yaw = yaw;
+            selected_tilt = tilt;
             selected_plan = candidate_plan;
             selected_target = *target;
             selected_metrics = *metrics;
+        }
+        if (candidate_index == 0)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "The taught +pi/2/XOZ carry target has a valid complete "
+                "path; no orientation fallback is needed.");
+            break;
         }
     }
 
@@ -1738,7 +1950,7 @@ static bool planDynamicVerticalCarry(
     {
         RCLCPP_ERROR(
             node->get_logger(),
-            "No exact-vertical dynamic carry candidate satisfied the "
+            "No dynamic +pi/2-wrist planar carry candidate satisfied the "
             "complete mobile-base stability envelope; refusing to close "
             "the gripper.");
         return false;
@@ -1746,21 +1958,747 @@ static bool planDynamicVerticalCarry(
 
     RCLCPP_INFO(
         node->get_logger(),
-        "Selected dynamic mobile carry target: yaw=%.3f rad, TCP "
-        "(%.3f, %.3f, %.3f), path tilt=%.3f rad, joint6 "
-        "%.3f -> %.3f rad (max delta=%.3f), total joint motion=%.3f. "
-        "The exact-vertical target keeps the payload close to the base "
-        "and away from joint limits before quadruped walking.",
-        selected_yaw,
+        "Selected dynamic mobile carry target: local-X tilt=%+.3f rad, "
+        "TCP (%.3f, %.3f, %.3f), joint6 %.3f -> %.3f rad "
+        "(target error=%.3f, max delta=%.3f), total joint motion=%.3f. "
+        "The endpoint prioritizes joint6=+pi/2 and the base XOZ plane; "
+        "gripper verticality is intentionally not a carry constraint.",
+        selected_tilt,
         carry_pose.position.x,
         carry_pose.position.y,
         carry_pose.position.z,
-        selected_metrics.maximum_vertical_tilt,
         selected_metrics.joint6_start,
         selected_metrics.joint6_end,
+        selected_metrics.joint6_target_error,
         selected_metrics.maximum_joint6_delta,
         selected_metrics.total_joint_motion);
     return true;
+}
+
+static bool callTriggerService(
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& client,
+    const std::string& operation,
+    double timeout_seconds = 5.0)
+{
+    const auto timeout = std::chrono::duration<double>(timeout_seconds);
+    if (!client || !client->wait_for_service(timeout))
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception service for %s is unavailable.",
+            operation.c_str());
+        return false;
+    }
+    auto future = client->async_send_request(
+        std::make_shared<std_srvs::srv::Trigger::Request>());
+    if (future.wait_for(timeout) != std::future_status::ready)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception %s request timed out.",
+            operation.c_str());
+        return false;
+    }
+    const auto response = future.get();
+    if (!response || !response->success)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception %s failed: %s",
+            operation.c_str(),
+            response ? response->message.c_str() : "null response");
+        return false;
+    }
+    return true;
+}
+
+static bool resetOrRestartPlatformPerceptionAfterMotion(
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& reset_client,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& start_client,
+    double timeout_seconds = 5.0)
+{
+    const auto timeout = std::chrono::duration<double>(timeout_seconds);
+    if (!reset_client || !reset_client->wait_for_service(timeout))
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception reset_filter service is unavailable.");
+        return false;
+    }
+    auto future = reset_client->async_send_request(
+        std::make_shared<std_srvs::srv::Trigger::Request>());
+    if (future.wait_for(timeout) != std::future_status::ready)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception reset_filter request timed out.");
+        return false;
+    }
+    const auto response = future.get();
+    if (response && response->success)
+    {
+        return true;
+    }
+
+    const std::string detail = response
+        ? response->message : "null response";
+    if (detail.find("inactive") == std::string::npos)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform perception reset_filter failed: %s",
+            detail.c_str());
+        return false;
+    }
+
+    // A marker can enter view during the final part of a direct joint1
+    // sweep.  If the detector completes its 12-sample window just before
+    // the action result arrives, it becomes inactive before the task can
+    // discard those motion-contaminated samples.  Never consume that
+    // latched pose: reactivate the detector now that the arm is stationary
+    // and require a completely fresh stability window at this viewpoint.
+    RCLCPP_WARN(
+        node->get_logger(),
+        "Platform perception locked while the arm was still moving; "
+        "discarding the latched pose and restarting a stationary sample "
+        "window at the reached scan viewpoint.");
+    return callTriggerService(
+        node,
+        start_client,
+        "restart_after_motion_lock",
+        timeout_seconds);
+}
+
+enum class DirectJoint1Result
+{
+    Succeeded,
+    UnsafeCandidate,
+    ExecutionFailed
+};
+
+static std::optional<bool> collisionCheckDirectJoint1Path(
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<
+        moveit_msgs::srv::GetStateValidity>::SharedPtr& validity_client,
+    const std::vector<std::string>& joint_names,
+    const std::vector<double>& start,
+    double target_joint1,
+    double sample_step)
+{
+    if (!validity_client ||
+        !validity_client->wait_for_service(5s))
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "MoveIt state-validity service is unavailable; refusing the "
+            "direct joint1 platform scan.");
+        return std::nullopt;
+    }
+    if (joint_names.size() != 6 || start.size() != joint_names.size())
+    {
+        return std::nullopt;
+    }
+
+    const double distance = std::abs(target_joint1 - start.front());
+    const std::size_t segments = std::max<std::size_t>(
+        1,
+        static_cast<std::size_t>(std::ceil(distance / sample_step)));
+    for (std::size_t segment = 0; segment <= segments; ++segment)
+    {
+        const double fraction = static_cast<double>(segment) /
+            static_cast<double>(segments);
+        auto positions = start;
+        positions.front() = start.front() +
+            fraction * (target_joint1 - start.front());
+
+        auto request = std::make_shared<
+            moveit_msgs::srv::GetStateValidity::Request>();
+        request->group_name = "arm";
+        request->robot_state.is_diff = true;
+        request->robot_state.joint_state.header.stamp = node->now();
+        request->robot_state.joint_state.name = joint_names;
+        request->robot_state.joint_state.position = positions;
+        auto future = validity_client->async_send_request(request);
+        if (future.wait_for(2s) != std::future_status::ready)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "State-validity check timed out at direct joint1 sample "
+                "%zu/%zu.",
+                segment,
+                segments);
+            return std::nullopt;
+        }
+        const auto response = future.get();
+        if (!response || !response->valid)
+        {
+            RCLCPP_WARN(
+                node->get_logger(),
+                "Direct joint1 target %.3f rad rejected: collision at "
+                "sample %zu/%zu.",
+                target_joint1,
+                segment,
+                segments);
+            return false;
+        }
+    }
+    return true;
+}
+
+static DirectJoint1Result executeDirectJoint1Target(
+    MoveGroupInterface& arm,
+    const rclcpp::Node::SharedPtr& node,
+    const FollowJointTrajectoryClient::SharedPtr& action_client,
+    const rclcpp::Client<
+        moveit_msgs::srv::GetStateValidity>::SharedPtr& validity_client,
+    const std::vector<std::string>& joint_names,
+    double target_joint1,
+    double maximum_velocity,
+    double maximum_acceleration,
+    double collision_sample_step,
+    double minimum_joint_limit_margin,
+    double goal_tolerance)
+{
+    const auto current = arm.getCurrentJointValues();
+    if (joint_names.size() != 6 || current.size() != joint_names.size())
+    {
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    std::map<std::string, double> target;
+    for (std::size_t index = 0; index < joint_names.size(); ++index)
+    {
+        target[joint_names[index]] =
+            index == 0 ? target_joint1 : current[index];
+    }
+    if (minimumPhysicalJointMargin(target) < minimum_joint_limit_margin)
+    {
+        RCLCPP_WARN(
+            node->get_logger(),
+            "Direct joint1 target %.3f rad rejected by the %.3f rad "
+            "physical-limit margin.",
+            target_joint1,
+            minimum_joint_limit_margin);
+        return DirectJoint1Result::UnsafeCandidate;
+    }
+    if (std::abs(target_joint1 - current.front()) <= goal_tolerance)
+    {
+        return DirectJoint1Result::Succeeded;
+    }
+    const auto collision_free = collisionCheckDirectJoint1Path(
+            node,
+            validity_client,
+            joint_names,
+            current,
+            target_joint1,
+            collision_sample_step);
+    if (!collision_free)
+    {
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    if (!*collision_free)
+    {
+        return DirectJoint1Result::UnsafeCandidate;
+    }
+    if (!action_client || !action_client->wait_for_action_server(5s))
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Guarded PiPER arm trajectory bridge is unavailable; refusing "
+            "to publish directly to the vendor command topic.");
+        return DirectJoint1Result::ExecutionFailed;
+    }
+
+    const double distance = std::abs(target_joint1 - current.front());
+    // A quintic smoothstep has peak normalized speed 1.875 and peak
+    // normalized acceleration about 5.774.  Choose a duration that satisfies
+    // both limits, then sample it densely for the guarded SDK bridge.
+    const double duration = std::max({
+        1.0,
+        1.875 * distance / maximum_velocity,
+        std::sqrt(5.774 * distance / maximum_acceleration)});
+    const std::size_t segments = std::max<std::size_t>(
+        10,
+        static_cast<std::size_t>(std::ceil(duration / 0.05)));
+
+    FollowJointTrajectory::Goal goal;
+    goal.trajectory.joint_names = joint_names;
+    goal.trajectory.points.reserve(segments + 1);
+    for (std::size_t segment = 0; segment <= segments; ++segment)
+    {
+        const double fraction = static_cast<double>(segment) /
+            static_cast<double>(segments);
+        const double fraction2 = fraction * fraction;
+        const double fraction3 = fraction2 * fraction;
+        const double smooth = fraction3 *
+            (10.0 + fraction * (-15.0 + 6.0 * fraction));
+        trajectory_msgs::msg::JointTrajectoryPoint point;
+        point.positions = current;
+        point.positions.front() = current.front() +
+            smooth * (target_joint1 - current.front());
+        point.time_from_start = rclcpp::Duration::from_seconds(
+            0.05 + duration * fraction);
+        goal.trajectory.points.push_back(std::move(point));
+    }
+    goal.goal_time_tolerance = rclcpp::Duration::from_seconds(5.0);
+
+    RCLCPP_INFO(
+        node->get_logger(),
+        "Executing guarded SDK joint1 scan %.3f -> %.3f rad over %.2f s; "
+        "joint2-joint6 remain at their measured values.",
+        current.front(),
+        target_joint1,
+        duration);
+    const auto goal_future = action_client->async_send_goal(goal);
+    if (goal_future.wait_for(5s) != std::future_status::ready)
+    {
+        RCLCPP_ERROR(node->get_logger(), "Direct joint1 goal timed out.");
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    const auto goal_handle = goal_future.get();
+    if (!goal_handle)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Guarded SDK bridge rejected the direct joint1 goal.");
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    const auto result_future = action_client->async_get_result(goal_handle);
+    if (result_future.wait_for(
+            std::chrono::duration<double>(duration + 10.0)) !=
+        std::future_status::ready)
+    {
+        action_client->async_cancel_goal(goal_handle);
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Direct joint1 execution timed out; cancellation requested.");
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    const auto result = result_future.get();
+    if (result.code != rclcpp_action::ResultCode::SUCCEEDED ||
+        !result.result ||
+        result.result->error_code !=
+            FollowJointTrajectory::Result::SUCCESSFUL)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Direct joint1 execution failed in the guarded SDK bridge.");
+        return DirectJoint1Result::ExecutionFailed;
+    }
+
+    const auto reached = arm.getCurrentJointValues();
+    if (reached.size() != current.size() ||
+        std::abs(reached.front() - target_joint1) > goal_tolerance)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Direct joint1 feedback did not reach %.3f rad within %.3f "
+            "rad.",
+            target_joint1,
+            goal_tolerance);
+        return DirectJoint1Result::ExecutionFailed;
+    }
+    for (std::size_t index = 1; index < reached.size(); ++index)
+    {
+        if (std::abs(reached[index] - current[index]) > goal_tolerance)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Direct joint1 scan changed %s by more than %.3f rad.",
+                joint_names[index].c_str(),
+                goal_tolerance);
+            return DirectJoint1Result::ExecutionFailed;
+        }
+    }
+    arm.setStartStateToCurrentState();
+    return DirectJoint1Result::Succeeded;
+}
+
+static std::optional<geometry_msgs::msg::PoseStamped>
+scanForPlatformPose(
+    MoveGroupInterface& arm,
+    const rclcpp::Node::SharedPtr& node,
+    const rclcpp::Client<
+        moveit_msgs::srv::GetPositionIK>::SharedPtr& ik_client,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& start_client,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& reset_client,
+    const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& stop_client,
+    const FollowJointTrajectoryClient::SharedPtr& direct_arm_client,
+    const rclcpp::Client<
+        moveit_msgs::srv::GetStateValidity>::SharedPtr& validity_client,
+    PlatformPoseInbox& inbox,
+    const std::vector<std::string>& arm_joint_names,
+    const std::vector<double>& yaw_offsets,
+    const std::vector<double>& tcp_z_offsets,
+    const std::vector<double>& tcp_tilt_offsets,
+    const std::vector<double>& direct_joint1_offsets,
+    const std::string& expected_frame,
+    double pose_maximum_age,
+    double dwell_seconds,
+    double ik_timeout_seconds,
+    double minimum_joint_limit_margin,
+    double maximum_total_joint_motion,
+    double maximum_joint6_delta,
+    double maximum_joint6_velocity,
+    double maximum_joint6_acceleration,
+    double joint6_target,
+    double joint6_target_tolerance,
+    double direct_joint1_maximum_velocity,
+    double direct_joint1_maximum_acceleration,
+    double direct_joint1_collision_sample_step,
+    double direct_joint1_goal_tolerance)
+{
+    if (!callTriggerService(node, start_client, "start"))
+    {
+        return std::nullopt;
+    }
+
+    const auto stop_perception = [&]()
+    {
+        if (!callTriggerService(node, stop_client, "stop"))
+        {
+            RCLCPP_WARN(
+                node->get_logger(),
+                "Platform detector could not be stopped cleanly.");
+        }
+    };
+
+    const auto carry_joints = arm.getCurrentJointValues();
+    if (carry_joints.size() != arm_joint_names.size())
+    {
+        stop_perception();
+        return std::nullopt;
+    }
+    if (std::abs(carry_joints[5] - joint6_target) >
+        joint6_target_tolerance + 1.0e-6)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Platform search refused: measured joint6 %.3f rad is not "
+            "within %.3f rad of the required +pi/2 direction %.3f rad.",
+            carry_joints[5],
+            joint6_target_tolerance,
+            joint6_target);
+        stop_perception();
+        return std::nullopt;
+    }
+    std::map<std::string, double> carry_target;
+    for (std::size_t index = 0; index < arm_joint_names.size(); ++index)
+    {
+        carry_target[arm_joint_names[index]] = carry_joints[index];
+    }
+
+    const geometry_msgs::msg::Pose scan_reference =
+        arm.getCurrentPose("tcp_link").pose;
+    tf2::Quaternion reference_orientation;
+    tf2::fromMsg(scan_reference.orientation, reference_orientation);
+    if (reference_orientation.length2() < 1.0e-12)
+    {
+        stop_perception();
+        return std::nullopt;
+    }
+    reference_orientation.normalize();
+    const auto acceptable = [&](const CarryTrajectoryMetrics& metrics)
+    {
+        return metrics.joint6_target_error <=
+                joint6_target_tolerance + 1.0e-6 &&
+            metrics.maximum_joint6_delta <=
+                maximum_joint6_delta + 1.0e-6 &&
+            metrics.maximum_joint6_velocity <=
+                maximum_joint6_velocity + 1.0e-6 &&
+            metrics.maximum_joint6_acceleration <=
+                maximum_joint6_acceleration + 1.0e-6 &&
+            metrics.total_joint_motion <=
+                maximum_total_joint_motion + 1.0e-6;
+    };
+    const auto return_to_carry = [&]()
+    {
+        MoveGroupInterface::Plan return_plan;
+        bool returned = planJointTarget(arm, carry_target, return_plan);
+        auto return_metrics = returned
+            ? evaluateCarryTrajectory(arm, return_plan.trajectory_)
+            : std::nullopt;
+        if (return_metrics)
+        {
+            return_metrics->joint6_target_error = std::abs(
+                return_metrics->joint6_end - joint6_target);
+        }
+        returned = returned && return_metrics && acceptable(*return_metrics) &&
+            arm.execute(return_plan) ==
+                moveit::core::MoveItErrorCode::SUCCESS;
+        arm.stop();
+        arm.setStartStateToCurrentState();
+        return returned;
+    };
+
+    for (std::size_t index = 0; index < yaw_offsets.size(); ++index)
+    {
+        const double offset = yaw_offsets[index];
+        const double z_offset = tcp_z_offsets[index];
+        const double tilt_offset = tcp_tilt_offsets[index];
+        if (std::abs(offset) > 1.0e-6 ||
+            std::abs(z_offset) > 1.0e-6 ||
+            std::abs(tilt_offset) > 1.0e-6)
+        {
+            geometry_msgs::msg::Pose target_pose = scan_reference;
+            target_pose.position.z += z_offset;
+            tf2::Quaternion base_yaw;
+            base_yaw.setRPY(0.0, 0.0, offset);
+            tf2::Quaternion local_camera_tilt;
+            local_camera_tilt.setRPY(tilt_offset, 0.0, 0.0);
+            tf2::Quaternion target_orientation =
+                base_yaw * reference_orientation * local_camera_tilt;
+            target_orientation.normalize();
+            target_pose.orientation = tf2::toMsg(target_orientation);
+
+            const auto current_joints = arm.getCurrentJointValues();
+            if (current_joints.size() != arm_joint_names.size())
+            {
+                stop_perception();
+                return std::nullopt;
+            }
+            std::map<std::string, double> seed;
+            for (std::size_t joint = 0;
+                 joint < arm_joint_names.size();
+                 ++joint)
+            {
+                seed[arm_joint_names[joint]] = current_joints[joint];
+            }
+            const auto target = requestCollisionAwareIKTarget(
+                node,
+                ik_client,
+                arm.getName(),
+                target_pose,
+                "tcp_link",
+                seed,
+                ik_timeout_seconds);
+            if (!target ||
+                std::abs(target->at("joint6") - joint6_target) >
+                    joint6_target_tolerance + 1.0e-6 ||
+                minimumPhysicalJointMargin(*target) <
+                    minimum_joint_limit_margin)
+            {
+                RCLCPP_WARN(
+                    node->get_logger(),
+                    "Skipping platform scan yaw/z/tilt offset "
+                    "%+.3f/%+.3f/%+.3f: no safe +pi/2-wrist IK.",
+                    offset,
+                    z_offset,
+                    tilt_offset);
+                continue;
+            }
+
+            MoveGroupInterface::Plan scan_plan;
+            if (!planJointTarget(arm, *target, scan_plan))
+            {
+                continue;
+            }
+            auto metrics = evaluateCarryTrajectory(
+                arm, scan_plan.trajectory_);
+            if (metrics)
+            {
+                metrics->joint6_target_error = std::abs(
+                    metrics->joint6_end - joint6_target);
+            }
+            if (!metrics || !acceptable(*metrics))
+            {
+                RCLCPP_WARN(
+                    node->get_logger(),
+                    "Skipping platform scan yaw/z/tilt offset "
+                    "%+.3f/%+.3f/%+.3f because the loaded-arm path "
+                    "violates the carry envelope.",
+                    offset,
+                    z_offset,
+                    tilt_offset);
+                continue;
+            }
+
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Platform scan %zu/%zu: executing nonvertical "
+                "camera-aware yaw/z/tilt offsets %+.3f rad/%+.3f m/"
+                "%+.3f rad while keeping joint6 near +pi/2. Positive "
+                "local-X tilt points the eye-in-hand camera farther down "
+                "toward the 390 mm platform.",
+                index + 1,
+                yaw_offsets.size(),
+                offset,
+                z_offset,
+                tilt_offset);
+            if (arm.execute(scan_plan) !=
+                moveit::core::MoveItErrorCode::SUCCESS)
+            {
+                arm.stop();
+                stop_perception();
+                return std::nullopt;
+            }
+            arm.stop();
+        }
+
+        const auto joint1_reference = arm.getCurrentJointValues();
+        if (joint1_reference.size() != arm_joint_names.size())
+        {
+            stop_perception();
+            return std::nullopt;
+        }
+        for (std::size_t joint1_index = 0;
+             joint1_index < direct_joint1_offsets.size();
+             ++joint1_index)
+        {
+            const double joint1_offset =
+                direct_joint1_offsets[joint1_index];
+            const double joint1_target =
+                joint1_reference.front() + joint1_offset;
+            if (std::abs(joint1_offset) > 1.0e-6)
+            {
+                const auto direct_result = executeDirectJoint1Target(
+                    arm,
+                    node,
+                    direct_arm_client,
+                    validity_client,
+                    arm_joint_names,
+                    joint1_target,
+                    direct_joint1_maximum_velocity,
+                    direct_joint1_maximum_acceleration,
+                    direct_joint1_collision_sample_step,
+                    minimum_joint_limit_margin,
+                    direct_joint1_goal_tolerance);
+                if (direct_result == DirectJoint1Result::UnsafeCandidate)
+                {
+                    RCLCPP_WARN(
+                        node->get_logger(),
+                        "Skipping direct platform joint1 offset %+.3f rad "
+                        "because its sampled path is unsafe.",
+                        joint1_offset);
+                    continue;
+                }
+                if (direct_result == DirectJoint1Result::ExecutionFailed)
+                {
+                    stop_perception();
+                    return std::nullopt;
+                }
+            }
+
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Platform joint1 scan %zu/%zu at base scan %zu/%zu: "
+                "SDK target offset %+.3f rad. MoveIt planning is not used "
+                "for this single-axis sweep.",
+                joint1_index + 1,
+                direct_joint1_offsets.size(),
+                index + 1,
+                yaw_offsets.size(),
+                joint1_offset);
+            inbox.clear();
+            if (!resetOrRestartPlatformPerceptionAfterMotion(
+                    node,
+                    reset_client,
+                    start_client))
+            {
+                stop_perception();
+                return std::nullopt;
+            }
+            const auto deadline = std::chrono::steady_clock::now() +
+                std::chrono::duration<double>(dwell_seconds);
+            while (rclcpp::ok() &&
+                   std::chrono::steady_clock::now() < deadline)
+            {
+                const auto pose = inbox.takeFresh(
+                    node->now(), expected_frame, pose_maximum_age);
+                if (pose)
+                {
+                    const auto accepted_pose = *pose;
+                    stop_perception();
+                    RCLCPP_INFO(
+                        node->get_logger(),
+                        "Unique platform marker 582 accepted at base scan "
+                        "%zu/%zu, direct joint1 scan %zu/%zu.",
+                        index + 1,
+                        yaw_offsets.size(),
+                        joint1_index + 1,
+                        direct_joint1_offsets.size());
+                    const auto joint1_return_result =
+                        executeDirectJoint1Target(
+                            arm,
+                            node,
+                            direct_arm_client,
+                            validity_client,
+                            arm_joint_names,
+                            joint1_reference.front(),
+                            direct_joint1_maximum_velocity,
+                            direct_joint1_maximum_acceleration,
+                            direct_joint1_collision_sample_step,
+                            minimum_joint_limit_margin,
+                            direct_joint1_goal_tolerance);
+                    if (joint1_return_result !=
+                        DirectJoint1Result::Succeeded)
+                    {
+                        RCLCPP_ERROR(
+                            node->get_logger(),
+                            "Platform was localized, but joint1 could not "
+                            "safely retrace to its base-scan reference; "
+                            "holding the payload at the current pose.");
+                        return std::nullopt;
+                    }
+                    RCLCPP_INFO(
+                        node->get_logger(),
+                        "Platform pose latched in base_link. Retracting "
+                        "from the scan viewpoint to the compact dynamic "
+                        "carry pose before the perceived platform collision "
+                        "model is inserted.");
+                    if (!return_to_carry())
+                    {
+                        RCLCPP_ERROR(
+                            node->get_logger(),
+                            "Platform was localized, but the loaded arm "
+                            "could not safely return from the scan viewpoint "
+                            "to the dynamic carry pose; holding the payload.");
+                        return std::nullopt;
+                    }
+                    return accepted_pose;
+                }
+                std::this_thread::sleep_for(20ms);
+            }
+        }
+
+        const auto return_result = executeDirectJoint1Target(
+            arm,
+            node,
+            direct_arm_client,
+            validity_client,
+            arm_joint_names,
+            joint1_reference.front(),
+            direct_joint1_maximum_velocity,
+            direct_joint1_maximum_acceleration,
+            direct_joint1_collision_sample_step,
+            minimum_joint_limit_margin,
+            direct_joint1_goal_tolerance);
+        if (return_result != DirectJoint1Result::Succeeded)
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Could not return joint1 to the current base-scan "
+                "reference; preserving the payload at the current pose.");
+            stop_perception();
+            return std::nullopt;
+        }
+    }
+
+    RCLCPP_WARN(
+        node->get_logger(),
+        "Platform marker scan exhausted; returning to the dynamic carry "
+        "pose while preserving the gripper hold.");
+    const bool returned = return_to_carry();
+    stop_perception();
+    if (!returned)
+    {
+        RCLCPP_ERROR(
+            node->get_logger(),
+            "Could not safely return from the platform scan; holding the "
+            "payload at the current pose.");
+    }
+    return std::nullopt;
 }
 
 static bool moveCartesianInSegments(
@@ -1770,7 +2708,8 @@ static bool moveCartesianInSegments(
     int segment_count,
     const std::string& motion_name,
     double velocity_scaling_factor = 1.0,
-    double acceleration_scaling_factor = 1.0)
+    double acceleration_scaling_factor = 1.0,
+    double minimum_fraction = 0.95)
 {
     for (int segment = 1; segment <= segment_count; ++segment)
     {
@@ -1791,7 +2730,7 @@ static bool moveCartesianInSegments(
         if (!moveCartesian(
                 group,
                 waypoint,
-                0.95,
+                minimum_fraction,
                 velocity_scaling_factor,
                 acceleration_scaling_factor))
         {
@@ -1807,7 +2746,7 @@ static bool moveCartesianInSegments(
             if (!moveCartesian(
                     group,
                     waypoint,
-                    0.95,
+                    minimum_fraction,
                     velocity_scaling_factor,
                     acceleration_scaling_factor))
             {
@@ -1870,6 +2809,7 @@ static bool setGripperPosition(
 
 static bool attachTakeawayBagToMoveIt(
     moveit::planning_interface::PlanningSceneInterface& scene,
+    const geometry_msgs::msg::Pose& base_to_tcp_pose,
     double bag_x,
     double bag_y,
     double bag_ground_z,
@@ -1884,8 +2824,47 @@ static bool attachTakeawayBagToMoveIt(
     moveit_msgs::msg::AttachedCollisionObject attached;
 
     attached.link_name = "tcp_link";
-    attached.object.header.frame_id = "base_link";
+    attached.object.header.frame_id = "tcp_link";
     attached.object.id = "takeaway_bag";
+
+    tf2::Quaternion tcp_orientation;
+    tf2::fromMsg(base_to_tcp_pose.orientation, tcp_orientation);
+    if (tcp_orientation.length2() < 1.0e-12)
+    {
+        RCLCPP_ERROR(
+            rclcpp::get_logger("pick_takeaway_bag"),
+            "Cannot attach the takeaway bag: measured TCP orientation "
+            "has zero norm.");
+        return false;
+    }
+    tcp_orientation.normalize();
+    const tf2::Transform base_to_tcp(
+        tcp_orientation,
+        tf2::Vector3(
+            base_to_tcp_pose.position.x,
+            base_to_tcp_pose.position.y,
+            base_to_tcp_pose.position.z));
+    const auto pose_in_tcp = [&](const geometry_msgs::msg::Pose& base_pose)
+    {
+        tf2::Quaternion base_orientation;
+        tf2::fromMsg(base_pose.orientation, base_orientation);
+        base_orientation.normalize();
+        const tf2::Transform base_to_primitive(
+            base_orientation,
+            tf2::Vector3(
+                base_pose.position.x,
+                base_pose.position.y,
+                base_pose.position.z));
+        const tf2::Transform tcp_to_primitive =
+            base_to_tcp.inverseTimes(base_to_primitive);
+        geometry_msgs::msg::Pose local_pose;
+        local_pose.position.x = tcp_to_primitive.getOrigin().x();
+        local_pose.position.y = tcp_to_primitive.getOrigin().y();
+        local_pose.position.z = tcp_to_primitive.getOrigin().z();
+        local_pose.orientation = tf2::toMsg(
+            tcp_to_primitive.getRotation());
+        return local_pose;
+    };
 
     shape_msgs::msg::SolidPrimitive body;
     body.type = shape_msgs::msg::SolidPrimitive::BOX;
@@ -1906,7 +2885,7 @@ static bool attachTakeawayBagToMoveIt(
     body_pose.orientation = tf2::toMsg(bag_orientation);
 
     attached.object.primitives.push_back(body);
-    attached.object.primitive_poses.push_back(body_pose);
+    attached.object.primitive_poses.push_back(pose_in_tcp(body_pose));
 
     /*
      * Match the SDF handle with nine overlapping cylinder chords. An odd
@@ -1963,7 +2942,8 @@ static bool attachTakeawayBagToMoveIt(
         segment_pose.orientation = tf2::toMsg(orientation);
 
         attached.object.primitives.push_back(segment);
-        attached.object.primitive_poses.push_back(segment_pose);
+        attached.object.primitive_poses.push_back(
+            pose_in_tcp(segment_pose));
     }
 
     attached.object.operation =
@@ -2742,6 +3722,188 @@ int main(int argc, char** argv)
             "use_preset_place_joints",
             true);
 
+    const bool perception_guided_place_after_carry =
+        node->declare_parameter<bool>(
+            "perception_guided_place_after_carry",
+            false);
+
+    const std::string platform_pose_topic =
+        node->declare_parameter<std::string>(
+            "platform_pose_topic",
+            "/takeaway_platform/top_center_pose_base");
+
+    const std::string platform_perception_start_service =
+        node->declare_parameter<std::string>(
+            "platform_perception_start_service",
+            "/aruco_platform_pose/start");
+
+    const std::string platform_perception_reset_service =
+        node->declare_parameter<std::string>(
+            "platform_perception_reset_service",
+            "/aruco_platform_pose/reset_filter");
+
+    const std::string platform_perception_stop_service =
+        node->declare_parameter<std::string>(
+            "platform_perception_stop_service",
+            "/aruco_platform_pose/stop");
+
+    const double platform_pose_max_age =
+        node->declare_parameter<double>(
+            "platform_pose_max_age", 1.0);
+
+    const double platform_scan_dwell_seconds =
+        node->declare_parameter<double>(
+            "platform_scan_dwell_seconds", 3.0);
+
+    const std::vector<double> platform_scan_yaw_offsets =
+        node->declare_parameter<std::vector<double>>(
+            "platform_scan_yaw_offsets",
+            {0.0, 0.0, 0.0});
+
+    const std::vector<double> platform_scan_tcp_z_offsets =
+        node->declare_parameter<std::vector<double>>(
+            "platform_scan_tcp_z_offsets",
+            {0.0, -0.04, -0.08});
+
+    const std::vector<double> platform_scan_tcp_tilt_offsets =
+        node->declare_parameter<std::vector<double>>(
+            "platform_scan_tcp_tilt_offsets",
+            {0.0, 0.30, 0.60});
+
+    const std::vector<double> platform_direct_joint1_scan_offsets =
+        node->declare_parameter<std::vector<double>>(
+            "platform_direct_joint1_scan_offsets",
+            {0.0, -0.45, 0.45});
+
+    const double platform_direct_joint1_max_velocity =
+        node->declare_parameter<double>(
+            "platform_direct_joint1_max_velocity", 0.12);
+
+    const double platform_direct_joint1_max_acceleration =
+        node->declare_parameter<double>(
+            "platform_direct_joint1_max_acceleration", 0.12);
+
+    const double platform_direct_joint1_collision_sample_step =
+        node->declare_parameter<double>(
+            "platform_direct_joint1_collision_sample_step", 0.04);
+
+    const double platform_direct_joint1_goal_tolerance =
+        node->declare_parameter<double>(
+            "platform_direct_joint1_goal_tolerance", 0.03);
+
+    const double platform_scan_max_total_joint_motion =
+        node->declare_parameter<double>(
+            "platform_scan_max_total_joint_motion", 2.50);
+
+    const double platform_scan_joint6_target =
+        node->declare_parameter<double>(
+            "platform_scan_joint6_target", 1.57079632679);
+
+    const double platform_scan_joint6_target_tolerance =
+        node->declare_parameter<double>(
+            "platform_scan_joint6_target_tolerance", 0.15);
+
+    const double platform_place_side_approach_distance =
+        node->declare_parameter<double>(
+            "platform_place_side_approach_distance", 0.08);
+
+    const int platform_place_yaw_candidate_count =
+        node->declare_parameter<int>(
+            "platform_place_yaw_candidate_count", 24);
+
+    const auto platform_place_offset_fallback_scales =
+        node->declare_parameter<std::vector<double>>(
+            "platform_place_offset_fallback_scales",
+            {1.0, 0.5, 0.0});
+
+    const double platform_place_ik_timeout =
+        node->declare_parameter<double>(
+            "platform_place_ik_timeout", 0.50);
+
+    const double platform_place_velocity_scaling_factor =
+        node->declare_parameter<double>(
+            "platform_place_velocity_scaling_factor", 0.04);
+
+    const double platform_place_acceleration_scaling_factor =
+        node->declare_parameter<double>(
+            "platform_place_acceleration_scaling_factor", 0.004);
+
+    const double platform_support_approach_height =
+        node->declare_parameter<double>(
+            "platform_support_approach_height", 0.02);
+
+    const int platform_support_descent_steps =
+        node->declare_parameter<int>(
+            "platform_support_descent_steps", 4);
+
+    const double platform_physical_support_extra_descent =
+        node->declare_parameter<double>(
+            "platform_physical_support_extra_descent", 0.0);
+
+    const int platform_physical_support_extra_descent_steps =
+        node->declare_parameter<int>(
+            "platform_physical_support_extra_descent_steps", 6);
+
+    const double platform_physical_support_settle_seconds =
+        node->declare_parameter<double>(
+            "platform_physical_support_settle_seconds", 1.0);
+
+    const bool platform_remove_pickup_collision_for_support =
+        node->declare_parameter<bool>(
+            "platform_remove_pickup_collision_for_support", true);
+
+    const double platform_place_max_vertical_tilt =
+        node->declare_parameter<double>(
+            "platform_place_max_vertical_tilt", 0.65);
+
+    const double platform_release_fingertip_downward_angle =
+        node->declare_parameter<double>(
+            "platform_release_fingertip_downward_angle", 0.05);
+
+    const double platform_release_minimum_fingertip_downward_angle =
+        node->declare_parameter<double>(
+            "platform_release_minimum_fingertip_downward_angle", 0.04);
+
+    const double platform_post_release_settle_seconds =
+        node->declare_parameter<double>(
+            "platform_post_release_settle_seconds", 1.0);
+
+    const double platform_extract_velocity_scaling_factor =
+        node->declare_parameter<double>(
+            "platform_extract_velocity_scaling_factor", 0.06);
+
+    const double platform_extract_acceleration_scaling_factor =
+        node->declare_parameter<double>(
+            "platform_extract_acceleration_scaling_factor", 0.012);
+
+    const double platform_release_extract_half_width =
+        node->declare_parameter<double>(
+            "platform_release_extract_half_width", 0.011);
+
+    const double platform_edge_margin =
+        node->declare_parameter<double>(
+            "platform_edge_margin", 0.02);
+
+    const double platform_place_offset_x =
+        node->declare_parameter<double>(
+            "platform_place_offset_x", 0.0);
+
+    const double platform_place_offset_y =
+        node->declare_parameter<double>(
+            "platform_place_offset_y", 0.0);
+
+    const double perceived_platform_size_x =
+        node->declare_parameter<double>(
+            "perceived_platform_size_x", 0.0);
+
+    const double perceived_platform_size_y =
+        node->declare_parameter<double>(
+            "perceived_platform_size_y", 0.0);
+
+    const double perceived_platform_size_z =
+        node->declare_parameter<double>(
+            "perceived_platform_size_z", 0.0);
+
     const double max_carry_wrist_rotation =
         node->declare_parameter<double>(
             "max_carry_wrist_rotation",
@@ -2772,15 +3934,30 @@ int main(int argc, char** argv)
             "dynamic_carry_target_selection",
             false);
 
-    const double dynamic_carry_yaw_search_range =
+    const double dynamic_carry_orientation_tilt_range =
         node->declare_parameter<double>(
-            "dynamic_carry_yaw_search_range",
-            0.80);
+            "dynamic_carry_orientation_tilt_range",
+            0.60);
 
-    const double dynamic_carry_yaw_search_step =
+    const double dynamic_carry_orientation_tilt_step =
         node->declare_parameter<double>(
-            "dynamic_carry_yaw_search_step",
-            0.20);
+            "dynamic_carry_orientation_tilt_step",
+            0.15);
+
+    const double dynamic_carry_joint6_target =
+        node->declare_parameter<double>(
+            "dynamic_carry_joint6_target",
+            1.57079632679);
+
+    const double dynamic_carry_joint6_target_tolerance =
+        node->declare_parameter<double>(
+            "dynamic_carry_joint6_target_tolerance",
+            0.15);
+
+    const double dynamic_carry_max_abs_tcp_y =
+        node->declare_parameter<double>(
+            "dynamic_carry_max_abs_tcp_y",
+            0.04);
 
     const double dynamic_carry_ik_timeout =
         node->declare_parameter<double>(
@@ -2796,6 +3973,11 @@ int main(int argc, char** argv)
         node->declare_parameter<double>(
             "dynamic_carry_max_total_joint_motion",
             5.0);
+
+    const double dynamic_carry_max_joint6_delta =
+        node->declare_parameter<double>(
+            "dynamic_carry_max_joint6_delta",
+            0.75);
 
     const double dynamic_carry_max_joint6_velocity =
         node->declare_parameter<double>(
@@ -3266,7 +4448,8 @@ int main(int argc, char** argv)
         std::abs(
             gripper_release_open - gripper_pregrasp_open) > 1.0e-9 ||
         gripper_release_open > 0.04 ||
-        (place_after_pick && std::hypot(place_x, place_y) < 1.0e-6) ||
+        (place_after_pick && !perception_guided_place_after_carry &&
+         std::hypot(place_x, place_y) < 1.0e-6) ||
         (place_after_pick &&
          (max_carry_wrist_rotation <= 0.0 ||
           carry_velocity_scaling_factor <= 0.0 ||
@@ -3275,6 +4458,176 @@ int main(int argc, char** argv)
           carry_acceleration_scaling_factor > 1.0 ||
           post_lift_joint5_raise_angle < 0.0 ||
           post_lift_joint5_raise_angle > 0.60)) ||
+        (perception_guided_place_after_carry &&
+         (!place_after_pick || !preset_carry_after_grasp ||
+          !dynamic_carry_target_selection || use_preset_place_joints ||
+          !attach_moveit_object || platform_pose_topic.empty() ||
+          platform_perception_start_service.empty() ||
+          platform_perception_reset_service.empty() ||
+          platform_perception_stop_service.empty() ||
+          !std::isfinite(platform_pose_max_age) ||
+          platform_pose_max_age <= 0.0 ||
+          platform_pose_max_age > 2.0 ||
+          !std::isfinite(platform_scan_dwell_seconds) ||
+          platform_scan_dwell_seconds < 0.5 ||
+          platform_scan_dwell_seconds > 10.0 ||
+          platform_scan_yaw_offsets.empty() ||
+          platform_scan_yaw_offsets.size() > 9 ||
+          platform_scan_tcp_z_offsets.size() !=
+              platform_scan_yaw_offsets.size() ||
+          platform_scan_tcp_tilt_offsets.size() !=
+              platform_scan_yaw_offsets.size() ||
+          !std::all_of(
+              platform_scan_yaw_offsets.begin(),
+              platform_scan_yaw_offsets.end(),
+              [](double offset)
+              {
+                  return std::isfinite(offset) &&
+                      std::abs(offset) <= 1.0;
+              }) ||
+          !std::all_of(
+              platform_scan_tcp_z_offsets.begin(),
+              platform_scan_tcp_z_offsets.end(),
+              [](double offset)
+              {
+                  return std::isfinite(offset) &&
+                      offset >= -0.10 && offset <= 1.0e-6;
+              }) ||
+          !std::all_of(
+              platform_scan_tcp_tilt_offsets.begin(),
+              platform_scan_tcp_tilt_offsets.end(),
+              [](double offset)
+              {
+                  return std::isfinite(offset) &&
+                      offset >= 0.0 && offset <= 0.75;
+              }) ||
+          std::abs(platform_scan_yaw_offsets.front()) > 1.0e-6 ||
+          std::abs(platform_scan_tcp_z_offsets.front()) > 1.0e-6 ||
+          std::abs(platform_scan_tcp_tilt_offsets.front()) > 1.0e-6 ||
+          platform_direct_joint1_scan_offsets.empty() ||
+          platform_direct_joint1_scan_offsets.size() > 5 ||
+          std::abs(
+              platform_direct_joint1_scan_offsets.front()) > 1.0e-6 ||
+          !std::all_of(
+              platform_direct_joint1_scan_offsets.begin(),
+              platform_direct_joint1_scan_offsets.end(),
+              [](double offset)
+              {
+                  return std::isfinite(offset) &&
+                      std::abs(offset) <= 0.80;
+              }) ||
+          !std::isfinite(platform_direct_joint1_max_velocity) ||
+          platform_direct_joint1_max_velocity <= 0.0 ||
+          platform_direct_joint1_max_velocity > 0.20 ||
+          !std::isfinite(platform_direct_joint1_max_acceleration) ||
+          platform_direct_joint1_max_acceleration <= 0.0 ||
+          platform_direct_joint1_max_acceleration > 0.30 ||
+          !std::isfinite(
+              platform_direct_joint1_collision_sample_step) ||
+          platform_direct_joint1_collision_sample_step < 0.01 ||
+          platform_direct_joint1_collision_sample_step > 0.10 ||
+          !std::isfinite(platform_direct_joint1_goal_tolerance) ||
+          platform_direct_joint1_goal_tolerance < 0.005 ||
+          platform_direct_joint1_goal_tolerance > 0.03 ||
+          !std::isfinite(platform_scan_max_total_joint_motion) ||
+          platform_scan_max_total_joint_motion <= 0.0 ||
+          platform_scan_max_total_joint_motion > 5.0 ||
+          !std::isfinite(platform_scan_joint6_target) ||
+          platform_scan_joint6_target < 1.20 ||
+          platform_scan_joint6_target > 1.90 ||
+          !std::isfinite(platform_scan_joint6_target_tolerance) ||
+          platform_scan_joint6_target_tolerance < 0.05 ||
+          platform_scan_joint6_target_tolerance > 0.30 ||
+          !std::isfinite(platform_place_side_approach_distance) ||
+          platform_place_side_approach_distance < 0.03 ||
+          platform_place_side_approach_distance > 0.15 ||
+          platform_place_yaw_candidate_count < 8 ||
+          platform_place_yaw_candidate_count > 48 ||
+          platform_place_offset_fallback_scales.empty() ||
+          platform_place_offset_fallback_scales.size() > 4 ||
+          std::abs(platform_place_offset_fallback_scales.front() - 1.0) >
+              1.0e-9 ||
+          !std::is_sorted(
+              platform_place_offset_fallback_scales.rbegin(),
+              platform_place_offset_fallback_scales.rend()) ||
+          std::any_of(
+              platform_place_offset_fallback_scales.begin(),
+              platform_place_offset_fallback_scales.end(),
+              [](const double scale)
+              {
+                  return !std::isfinite(scale) ||
+                      scale < 0.0 || scale > 1.0;
+              }) ||
+          !std::isfinite(platform_place_ik_timeout) ||
+          platform_place_ik_timeout < 0.05 ||
+          platform_place_ik_timeout > 1.0 ||
+          !std::isfinite(platform_place_velocity_scaling_factor) ||
+          platform_place_velocity_scaling_factor <= 0.0 ||
+          platform_place_velocity_scaling_factor > 0.10 ||
+          !std::isfinite(platform_place_acceleration_scaling_factor) ||
+          platform_place_acceleration_scaling_factor <= 0.0 ||
+          platform_place_acceleration_scaling_factor > 0.05 ||
+          !std::isfinite(platform_support_approach_height) ||
+          platform_support_approach_height < 0.01 ||
+          platform_support_approach_height > 0.05 ||
+          platform_support_descent_steps < 2 ||
+          platform_support_descent_steps > 10 ||
+          !std::isfinite(platform_physical_support_extra_descent) ||
+          platform_physical_support_extra_descent < 0.0 ||
+          platform_physical_support_extra_descent > 0.025 ||
+          platform_physical_support_extra_descent_steps < 2 ||
+          platform_physical_support_extra_descent_steps > 10 ||
+          !std::isfinite(platform_physical_support_settle_seconds) ||
+          platform_physical_support_settle_seconds < 0.5 ||
+          platform_physical_support_settle_seconds > 3.0 ||
+          !std::isfinite(platform_place_max_vertical_tilt) ||
+          platform_place_max_vertical_tilt < 0.30 ||
+          platform_place_max_vertical_tilt > 0.75 ||
+          !std::isfinite(platform_release_fingertip_downward_angle) ||
+          platform_release_fingertip_downward_angle < 0.03 ||
+          platform_release_fingertip_downward_angle > 0.15 ||
+          !std::isfinite(
+              platform_release_minimum_fingertip_downward_angle) ||
+          platform_release_minimum_fingertip_downward_angle < 0.03 ||
+          platform_release_minimum_fingertip_downward_angle > 0.12 ||
+          platform_release_fingertip_downward_angle <
+              platform_release_minimum_fingertip_downward_angle + 0.01 ||
+          !std::isfinite(platform_post_release_settle_seconds) ||
+          platform_post_release_settle_seconds < 0.5 ||
+          platform_post_release_settle_seconds > 3.0 ||
+          !std::isfinite(platform_extract_velocity_scaling_factor) ||
+          platform_extract_velocity_scaling_factor <= 0.0 ||
+          platform_extract_velocity_scaling_factor > 0.15 ||
+          !std::isfinite(platform_extract_acceleration_scaling_factor) ||
+          platform_extract_acceleration_scaling_factor <= 0.0 ||
+          platform_extract_acceleration_scaling_factor > 0.08 ||
+          !std::isfinite(platform_release_extract_half_width) ||
+          platform_release_extract_half_width <=
+              handle_diameter / 2.0 + 0.001 ||
+          platform_release_extract_half_width >=
+              gripper_pregrasp_open ||
+          2.0 * platform_release_extract_half_width +
+              2.0 * finger_thickness +
+              2.0 * minimum_gap_clearance >
+              handle_outer_width - 2.0 * handle_diameter ||
+          !std::isfinite(platform_edge_margin) ||
+          platform_edge_margin < 0.005 ||
+          platform_edge_margin > 0.10 ||
+          !std::isfinite(platform_place_offset_x) ||
+          !std::isfinite(platform_place_offset_y) ||
+          !std::isfinite(perceived_platform_size_x) ||
+          !std::isfinite(perceived_platform_size_y) ||
+          !std::isfinite(perceived_platform_size_z) ||
+          perceived_platform_size_x <= 0.0 ||
+          perceived_platform_size_y <= 0.0 ||
+          perceived_platform_size_z <= 0.0 ||
+          std::abs(platform_place_offset_x) + bag_length / 2.0 +
+              platform_edge_margin > perceived_platform_size_x / 2.0 ||
+          std::abs(platform_place_offset_y) + bag_depth / 2.0 +
+              platform_edge_margin > perceived_platform_size_y / 2.0 ||
+          perceived_platform_size_x > 1.0 ||
+          perceived_platform_size_y > 1.0 ||
+          perceived_platform_size_z > 0.5)) ||
         (direct_carry_after_grasp && preset_carry_after_grasp) ||
         (dynamic_carry_target_selection &&
          !preset_carry_after_grasp) ||
@@ -3288,14 +4641,22 @@ int main(int argc, char** argv)
           preset_carry_max_vertical_tilt <= 0.0 ||
           preset_carry_max_vertical_tilt > 0.35 ||
           (dynamic_carry_target_selection &&
-           (!preset_carry_allow_vertical_axis_rotation ||
-            !std::isfinite(dynamic_carry_yaw_search_range) ||
-            dynamic_carry_yaw_search_range <= 0.0 ||
-            dynamic_carry_yaw_search_range > 3.14159265359 ||
-            !std::isfinite(dynamic_carry_yaw_search_step) ||
-            dynamic_carry_yaw_search_step <= 0.0 ||
-            dynamic_carry_yaw_search_step >
-                dynamic_carry_yaw_search_range ||
+           (!std::isfinite(dynamic_carry_orientation_tilt_range) ||
+            dynamic_carry_orientation_tilt_range <= 0.0 ||
+            dynamic_carry_orientation_tilt_range > 0.80 ||
+            !std::isfinite(dynamic_carry_orientation_tilt_step) ||
+            dynamic_carry_orientation_tilt_step <= 0.0 ||
+            dynamic_carry_orientation_tilt_step >
+                dynamic_carry_orientation_tilt_range ||
+            !std::isfinite(dynamic_carry_joint6_target) ||
+            dynamic_carry_joint6_target < 1.20 ||
+            dynamic_carry_joint6_target > 1.90 ||
+            !std::isfinite(dynamic_carry_joint6_target_tolerance) ||
+            dynamic_carry_joint6_target_tolerance < 0.05 ||
+            dynamic_carry_joint6_target_tolerance > 0.30 ||
+            !std::isfinite(dynamic_carry_max_abs_tcp_y) ||
+            dynamic_carry_max_abs_tcp_y < 0.005 ||
+            dynamic_carry_max_abs_tcp_y > 0.10 ||
             !std::isfinite(dynamic_carry_ik_timeout) ||
             dynamic_carry_ik_timeout < 0.05 ||
             dynamic_carry_ik_timeout > 1.0 ||
@@ -3307,6 +4668,9 @@ int main(int argc, char** argv)
                 dynamic_carry_max_total_joint_motion) ||
             dynamic_carry_max_total_joint_motion < 2.0 ||
             dynamic_carry_max_total_joint_motion > 10.0 ||
+            !std::isfinite(dynamic_carry_max_joint6_delta) ||
+            dynamic_carry_max_joint6_delta < 0.20 ||
+            dynamic_carry_max_joint6_delta > 1.20 ||
             !std::isfinite(
                 dynamic_carry_max_joint6_velocity) ||
             dynamic_carry_max_joint6_velocity <= 0.0 ||
@@ -3398,6 +4762,47 @@ int main(int argc, char** argv)
     const auto compute_ik_client =
         node->create_client<moveit_msgs::srv::GetPositionIK>(
             "/compute_ik");
+    PlatformPoseInbox platform_pose_inbox;
+    rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr
+        platform_pose_subscription;
+    rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr
+        platform_perception_start_client;
+    rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr
+        platform_perception_reset_client;
+    rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr
+        platform_perception_stop_client;
+    FollowJointTrajectoryClient::SharedPtr platform_direct_arm_client;
+    rclcpp::Client<moveit_msgs::srv::GetStateValidity>::SharedPtr
+        platform_state_validity_client;
+    if (perception_guided_place_after_carry)
+    {
+        platform_pose_subscription = node->create_subscription<
+            geometry_msgs::msg::PoseStamped>(
+                platform_pose_topic,
+                rclcpp::QoS(1).reliable().transient_local(),
+                [&platform_pose_inbox](
+                    const geometry_msgs::msg::PoseStamped& message)
+                {
+                    platform_pose_inbox.store(message);
+                });
+        platform_perception_start_client =
+            node->create_client<std_srvs::srv::Trigger>(
+                platform_perception_start_service);
+        platform_perception_reset_client =
+            node->create_client<std_srvs::srv::Trigger>(
+                platform_perception_reset_service);
+        platform_perception_stop_client =
+            node->create_client<std_srvs::srv::Trigger>(
+                platform_perception_stop_service);
+        platform_direct_arm_client =
+            rclcpp_action::create_client<FollowJointTrajectory>(
+                node,
+                "/arm_controller/follow_joint_trajectory");
+        platform_state_validity_client =
+            node->create_client<moveit_msgs::srv::GetStateValidity>(
+                "/check_state_validity");
+    }
+    (void)platform_pose_subscription;
     const auto task_result_publisher =
         node->create_publisher<std_msgs::msg::String>(
             task_result_topic,
@@ -3420,6 +4825,12 @@ int main(int argc, char** argv)
             {
                 stream << ",\"maximum_vertical_tilt\":"
                        << metrics->maximum_vertical_tilt
+                       << ",\"endpoint_tcp_y\":"
+                       << metrics->endpoint_tcp_y
+                       << ",\"joint6_end\":"
+                       << metrics->joint6_end
+                       << ",\"joint6_target_error\":"
+                       << metrics->joint6_target_error
                        << ",\"maximum_joint6_delta\":"
                        << metrics->maximum_joint6_delta
                        << ",\"maximum_joint6_velocity\":"
@@ -3500,7 +4911,8 @@ int main(int argc, char** argv)
             go2_body.id,
             mount.id,
             platform.id,
-            drop_platform.id
+            drop_platform.id,
+            "perceived_drop_platform"
         });
 
     if (add_mounted_scene_collision)
@@ -3511,7 +4923,8 @@ int main(int argc, char** argv)
                 mount,
                 platform,
                 drop_platform,
-                place_after_pick))
+                place_after_pick &&
+                    !perception_guided_place_after_carry))
         {
             RCLCPP_ERROR(
                 node->get_logger(),
@@ -3524,7 +4937,9 @@ int main(int argc, char** argv)
             node->get_logger(),
             "Mounted-scene collision geometry added in base_link: "
             "Go2 body, adapter, pickup platform%s.",
-            place_after_pick ? ", and side drop platform" : "");
+            place_after_pick && !perception_guided_place_after_carry
+                ? ", and fixed side drop platform"
+                : "");
     }
 
     std::this_thread::sleep_for(500ms);
@@ -4373,10 +5788,11 @@ int main(int argc, char** argv)
         RCLCPP_INFO(
             node->get_logger(),
             dynamic_carry_target_selection
-                ? "Preplanning dynamic exact-vertical mobile carry "
+                ? "Preplanning dynamic +pi/2-wrist mobile carry "
                   "candidates before closure around the taught compact "
-                  "TCP region. Execution is forbidden unless one complete "
-                  "trajectory satisfies every stability limit."
+                  "XOZ-plane TCP region. Gripper verticality is relaxed, "
+                  "but every complete path must satisfy the remaining "
+                  "stability limits."
                 : "Preplanning the collision-checked taught carry target "
                   "before closure. Execution is forbidden unless the "
                   "complete trajectory keeps the gripper within the "
@@ -4388,7 +5804,7 @@ int main(int argc, char** argv)
         bool carry_planned = false;
         if (dynamic_carry_target_selection)
         {
-            carry_planned = planDynamicVerticalCarry(
+            carry_planned = planDynamicPlanarCarry(
                 arm,
                 node,
                 compute_ik_client,
@@ -4398,15 +5814,17 @@ int main(int argc, char** argv)
                 arm_joint_names,
                 carry_pose_joints,
                 preset_carry_target,
-                dynamic_carry_yaw_search_range,
-                dynamic_carry_yaw_search_step,
+                dynamic_carry_orientation_tilt_range,
+                dynamic_carry_orientation_tilt_step,
+                dynamic_carry_joint6_target,
+                dynamic_carry_joint6_target_tolerance,
+                dynamic_carry_max_abs_tcp_y,
                 dynamic_carry_ik_timeout,
                 dynamic_carry_min_joint_limit_margin,
                 dynamic_carry_max_total_joint_motion,
-                max_carry_wrist_rotation,
+                dynamic_carry_max_joint6_delta,
                 dynamic_carry_max_joint6_velocity,
                 dynamic_carry_max_joint6_acceleration,
-                preset_carry_max_vertical_tilt,
                 dynamic_carry_max_tcp_radius,
                 dynamic_carry_min_tcp_z,
                 dynamic_carry_max_tcp_z,
@@ -4426,14 +5844,19 @@ int main(int argc, char** argv)
         carry_planned = carry_planned &&
             trajectoryJoint6WithinLimit(
                 preset_carry_plan.trajectory_,
-                max_carry_wrist_rotation) &&
-            trajectoryPreservesVerticalGripper(
+                dynamic_carry_target_selection
+                    ? dynamic_carry_max_joint6_delta
+                    : max_carry_wrist_rotation);
+        if (carry_planned && !dynamic_carry_target_selection)
+        {
+            carry_planned = trajectoryPreservesVerticalGripper(
                 arm,
                 preset_carry_plan.trajectory_,
                 grasp_pose.orientation,
                 preset_carry_max_orientation_deviation,
                 preset_carry_max_vertical_tilt,
                 preset_carry_allow_vertical_axis_rotation);
+        }
         arm.setMaxVelocityScalingFactor(
             arm_velocity_scaling_factor);
         arm.setMaxAccelerationScalingFactor(
@@ -4635,8 +6058,12 @@ int main(int argc, char** argv)
             node->get_logger(),
             "7. Attaching virtual takeaway bag in MoveIt");
 
+        const geometry_msgs::msg::Pose measured_grasp_tcp_pose =
+            arm.getCurrentPose("tcp_link").pose;
+
         moveit_object_attached = attachTakeawayBagToMoveIt(
                 scene,
+                measured_grasp_tcp_pose,
                 bag_x,
                 bag_y,
                 bag_ground_z,
@@ -4653,6 +6080,19 @@ int main(int argc, char** argv)
             RCLCPP_WARN(
                 node->get_logger(),
                 "MoveIt attach failed.");
+            if (perception_guided_place_after_carry)
+            {
+                publish_carry_status(
+                    "FAILED_HOLDING",
+                    "platform_delivery_requires_attached_bag_collision_model",
+                    nullptr);
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "Perception-guided platform delivery is forbidden "
+                    "without the attached bag collision model. The real "
+                    "gripper hold remains latched.");
+                return finish(1);
+            }
         }
 
         std::this_thread::sleep_for(300ms);
@@ -4673,8 +6113,8 @@ int main(int argc, char** argv)
         RCLCPP_INFO(
             node->get_logger(),
             dynamic_carry_target_selection
-                ? "8. Executing the prevalidated dynamic exact-vertical "
-                  "mobile carry trajectory while keeping the latched "
+                ? "8. Executing the prevalidated dynamic +pi/2-wrist "
+                  "XOZ-plane carry trajectory while keeping the latched "
                   "gripper hold active."
                 : "8. Executing the prevalidated joint trajectory to the "
                   "taught takeaway_bag_carry preset while keeping the "
@@ -4705,8 +6145,12 @@ int main(int argc, char** argv)
                 std::chrono::duration<double>(
                     dynamic_carry_settle_seconds));
             publish_carry_status(
-                "ARM_CARRY_READY",
-                "requires_independent_mobile_base_safety_interlock",
+                perception_guided_place_after_carry
+                    ? "CARRY_REACHED_FOR_DELIVERY"
+                    : "ARM_CARRY_READY",
+                perception_guided_place_after_carry
+                    ? "platform_scan_pending_base_must_remain_stationary"
+                    : "requires_independent_mobile_base_safety_interlock",
                 &selected_carry_metrics);
         }
     }
@@ -4863,6 +6307,613 @@ int main(int argc, char** argv)
         std::chrono::duration<double>(
             hold_after_lift_seconds));
 
+    MoveGroupInterface::Plan perceived_pre_place_plan;
+    bool perceived_pre_place_planned = false;
+    bool pickup_platform_removed_for_support = false;
+    geometry_msgs::msg::Pose platform_support_approach_pose;
+    tf2::Vector3 perceived_platform_normal(0.0, 0.0, 1.0);
+    if (perception_guided_place_after_carry)
+    {
+        publish_carry_status(
+            "PLATFORM_SEARCHING",
+            "base_must_remain_stationary_unique_marker_582_required",
+            &selected_carry_metrics);
+        RCLCPP_INFO(
+            node->get_logger(),
+            "9. Starting post-carry platform search. The bag and platform "
+            "temporarily share marker ID 582, so perception must report "
+            "exactly one image detection outside the carried-bag exclusion "
+            "radius before any place motion is planned.");
+        arm.setMaxVelocityScalingFactor(carry_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            carry_acceleration_scaling_factor);
+        const auto platform_top = scanForPlatformPose(
+            arm,
+            node,
+            compute_ik_client,
+            platform_perception_start_client,
+            platform_perception_reset_client,
+            platform_perception_stop_client,
+            platform_direct_arm_client,
+            platform_state_validity_client,
+            platform_pose_inbox,
+            arm_joint_names,
+            platform_scan_yaw_offsets,
+            platform_scan_tcp_z_offsets,
+            platform_scan_tcp_tilt_offsets,
+            platform_direct_joint1_scan_offsets,
+            bag_pose_frame,
+            platform_pose_max_age,
+            platform_scan_dwell_seconds,
+            dynamic_carry_ik_timeout,
+            dynamic_carry_min_joint_limit_margin,
+            platform_scan_max_total_joint_motion,
+            max_carry_wrist_rotation,
+            dynamic_carry_max_joint6_velocity,
+            dynamic_carry_max_joint6_acceleration,
+            platform_scan_joint6_target,
+            platform_scan_joint6_target_tolerance,
+            platform_direct_joint1_max_velocity,
+            platform_direct_joint1_max_acceleration,
+            platform_direct_joint1_collision_sample_step,
+            platform_direct_joint1_goal_tolerance);
+        if (!platform_top)
+        {
+            publish_carry_status(
+                "FAILED_HOLDING",
+                "platform_marker_missing_ambiguous_or_scan_unsafe",
+                &selected_carry_metrics);
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "No unambiguous platform top pose was found. The arm "
+                "remains loaded and the gripper hold is preserved.");
+            return finish(1);
+        }
+
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Platform locked; switching only the loaded placement stages "
+            "to velocity scale=%.4f and acceleration scale=%.6f.",
+            platform_place_velocity_scaling_factor,
+            platform_place_acceleration_scaling_factor);
+        arm.setMaxVelocityScalingFactor(
+            platform_place_velocity_scaling_factor);
+        arm.setMaxAccelerationScalingFactor(
+            platform_place_acceleration_scaling_factor);
+
+        if (!scene.applyCollisionObject(makePlatformFromTopPose(
+                *platform_top,
+                perceived_platform_size_x,
+                perceived_platform_size_y,
+                perceived_platform_size_z)))
+        {
+            publish_carry_status(
+                "FAILED_HOLDING",
+                "perceived_platform_collision_model_failed",
+                &selected_carry_metrics);
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Could not add the perceived rectangular platform to the "
+                "planning scene; refusing to move the loaded arm.");
+            return finish(1);
+        }
+        std::this_thread::sleep_for(300ms);
+
+        if (add_mounted_scene_collision &&
+            platform_remove_pickup_collision_for_support)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Removing only the conservative pickup-platform surface "
+                "after loaded platform search so the bag may establish "
+                "support on the measured delivery platform. Go2, mount, "
+                "and perceived delivery-platform collision models remain "
+                "active.");
+            scene.removeCollisionObjects({platform.id});
+            pickup_platform_removed_for_support = true;
+            std::this_thread::sleep_for(300ms);
+        }
+
+        tf2::Quaternion platform_orientation;
+        tf2::fromMsg(
+            platform_top->pose.orientation,
+            platform_orientation);
+        if (platform_orientation.length2() < 1.0e-12)
+        {
+            return finish(1);
+        }
+        platform_orientation.normalize();
+        perceived_platform_normal = tf2::quatRotate(
+            platform_orientation,
+            tf2::Vector3(0.0, 0.0, 1.0));
+        perceived_platform_normal.normalize();
+
+        double platform_roll = 0.0;
+        double platform_pitch = 0.0;
+        double platform_yaw = 0.0;
+        tf2::Matrix3x3(platform_orientation).getRPY(
+            platform_roll,
+            platform_pitch,
+            platform_yaw);
+        (void)platform_roll;
+        (void)platform_pitch;
+        (void)platform_yaw;
+
+        tf2::Quaternion bag_orientation_at_grasp;
+        bag_orientation_at_grasp.setRPY(0.0, 0.0, bag_yaw);
+        bag_orientation_at_grasp.normalize();
+        tf2::Transform base_to_bag_at_grasp(
+            bag_orientation_at_grasp,
+            tf2::Vector3(bag_x, bag_y, bag_ground_z));
+        tf2::Quaternion grasp_tcp_orientation;
+        tf2::fromMsg(grasp_pose.orientation, grasp_tcp_orientation);
+        grasp_tcp_orientation.normalize();
+        tf2::Transform base_to_tcp_at_grasp(
+            grasp_tcp_orientation,
+            tf2::Vector3(
+                grasp_pose.position.x,
+                grasp_pose.position.y,
+                grasp_pose.position.z));
+        const tf2::Transform bag_to_tcp =
+            base_to_bag_at_grasp.inverseTimes(base_to_tcp_at_grasp);
+
+        const tf2::Vector3 platform_top_position(
+            platform_top->pose.position.x,
+            platform_top->pose.position.y,
+            platform_top->pose.position.z);
+        const auto target_inside_workspace =
+            [&](const geometry_msgs::msg::Pose& pose)
+            {
+                return pose.position.x >= workspace_min_x &&
+                    pose.position.x <= workspace_max_x &&
+                    pose.position.y >= workspace_min_y &&
+                    pose.position.y <= workspace_max_y &&
+                    pose.position.z >= workspace_min_z &&
+                    pose.position.z <= workspace_max_z;
+            };
+        const auto current_joints = arm.getCurrentJointValues();
+        std::map<std::string, double> seed;
+        if (current_joints.size() != arm_joint_names.size())
+        {
+            return finish(1);
+        }
+        for (std::size_t index = 0;
+             index < arm_joint_names.size();
+             ++index)
+        {
+            seed[arm_joint_names[index]] = current_joints[index];
+        }
+        std::optional<CarryTrajectoryMetrics> pre_place_metrics;
+        double selected_place_bag_yaw = 0.0;
+        double selected_place_offset_x = 0.0;
+        double selected_place_offset_y = 0.0;
+        double selected_place_edge_clearance_x = 0.0;
+        double selected_place_edge_clearance_y = 0.0;
+        double selected_fingertip_downward_angle = 0.0;
+        double selected_bag_origin_clearance = 0.0;
+        double selected_place_offset_scale = 1.0;
+        double best_place_score = std::numeric_limits<double>::infinity();
+        std::size_t footprint_rejections = 0;
+        std::size_t release_orientation_rejections = 0;
+        std::size_t workspace_rejections = 0;
+        std::size_t ik_rejections = 0;
+        std::size_t margin_rejections = 0;
+        std::size_t planning_rejections = 0;
+        std::size_t stability_rejections = 0;
+        constexpr double pi = 3.14159265358979323846;
+
+        for (int candidate_index = 0;
+             candidate_index < platform_place_yaw_candidate_count;
+             ++candidate_index)
+        {
+            const double candidate_bag_yaw =
+                -pi + 2.0 * pi * static_cast<double>(candidate_index) /
+                    static_cast<double>(platform_place_yaw_candidate_count);
+
+            tf2::Quaternion upright_candidate_bag_orientation;
+            upright_candidate_bag_orientation.setRPY(
+                0.0, 0.0, candidate_bag_yaw);
+            upright_candidate_bag_orientation.normalize();
+            tf2::Quaternion release_tcp_orientation =
+                upright_candidate_bag_orientation *
+                bag_to_tcp.getRotation();
+            release_tcp_orientation.normalize();
+            const tf2::Vector3 current_opening_axis = tf2::quatRotate(
+                release_tcp_orientation,
+                tf2::Vector3(0.0, 1.0, 0.0));
+            const tf2::Vector3 current_fingertip_axis = tf2::quatRotate(
+                release_tcp_orientation,
+                tf2::Vector3(0.0, 0.0, 1.0));
+            const double current_fingertip_upward_angle = std::atan2(
+                perceived_platform_normal.dot(current_fingertip_axis),
+                perceived_platform_normal.dot(current_opening_axis));
+            tf2::Quaternion local_fingertip_down_rotation;
+            local_fingertip_down_rotation.setRPY(
+                current_fingertip_upward_angle +
+                    platform_release_fingertip_downward_angle,
+                0.0,
+                0.0);
+            release_tcp_orientation *= local_fingertip_down_rotation;
+            release_tcp_orientation.normalize();
+            tf2::Quaternion release_bag_orientation =
+                release_tcp_orientation *
+                bag_to_tcp.getRotation().inverse();
+            release_bag_orientation.normalize();
+
+            const tf2::Vector3 release_opening_axis = tf2::quatRotate(
+                release_tcp_orientation,
+                tf2::Vector3(0.0, 1.0, 0.0));
+            const tf2::Vector3 release_fingertip_axis = tf2::quatRotate(
+                release_tcp_orientation,
+                tf2::Vector3(0.0, 0.0, 1.0));
+            const double release_opening_axis_alignment =
+                perceived_platform_normal.dot(release_opening_axis);
+            const double release_fingertip_downward_component =
+                -perceived_platform_normal.dot(release_fingertip_axis);
+            const double required_fingertip_downward_component =
+                std::sin(platform_release_fingertip_downward_angle);
+            if (release_fingertip_downward_component <
+                    required_fingertip_downward_component - 1.0e-6 ||
+                release_opening_axis_alignment <
+                    std::cos(
+                        platform_release_fingertip_downward_angle +
+                        0.03) - 1.0e-6)
+            {
+                ++release_orientation_rejections;
+                continue;
+            }
+
+            tf2::Quaternion platform_to_release_bag =
+                platform_orientation.inverse() *
+                release_bag_orientation;
+            platform_to_release_bag.normalize();
+            const tf2::Matrix3x3 relative_rotation(
+                platform_to_release_bag);
+            const double footprint_half_x =
+                bag_length / 2.0 *
+                    std::abs(relative_rotation[0][0]) +
+                bag_depth / 2.0 *
+                    std::abs(relative_rotation[0][1]) +
+                bag_height / 2.0 *
+                    std::abs(relative_rotation[0][2]);
+            const double footprint_half_y =
+                bag_length / 2.0 *
+                    std::abs(relative_rotation[1][0]) +
+                bag_depth / 2.0 *
+                    std::abs(relative_rotation[1][1]) +
+                bag_height / 2.0 *
+                    std::abs(relative_rotation[1][2]);
+            const double body_center_shift_x =
+                bag_height / 2.0 * relative_rotation[0][2];
+            const double body_center_shift_y =
+                bag_height / 2.0 * relative_rotation[1][2];
+            const double minimum_body_normal_projection =
+                -bag_length / 2.0 *
+                    std::abs(relative_rotation[2][0]) -
+                bag_depth / 2.0 *
+                    std::abs(relative_rotation[2][1]) +
+                std::min(
+                    0.0,
+                    bag_height * relative_rotation[2][2]);
+            const double bag_origin_clearance =
+                place_release_clearance -
+                minimum_body_normal_projection;
+            const double allowable_offset_x =
+                perceived_platform_size_x / 2.0 -
+                platform_edge_margin - footprint_half_x;
+            const double allowable_offset_y =
+                perceived_platform_size_y / 2.0 -
+                platform_edge_margin - footprint_half_y;
+            if (allowable_offset_x < 0.0 || allowable_offset_y < 0.0)
+            {
+                ++footprint_rejections;
+                continue;
+            }
+
+            const double preferred_body_center_offset_x = std::clamp(
+                platform_place_offset_x + body_center_shift_x,
+                -allowable_offset_x,
+                allowable_offset_x);
+            const double preferred_body_center_offset_y = std::clamp(
+                platform_place_offset_y + body_center_shift_y,
+                -allowable_offset_y,
+                allowable_offset_y);
+
+            // Preserve the calibrated edge-biased landing point as the first
+            // choice.  If that exact 6-D pose has no collision-aware IK,
+            // progressively move the bag body centre toward the platform
+            // centre.  Every fallback is still checked against the complete
+            // footprint, workspace, joint-margin, collision, and loaded-arm
+            // trajectory envelope before it can be selected.
+            for (const double offset_scale :
+                 platform_place_offset_fallback_scales)
+            {
+            const double candidate_offset_x =
+                offset_scale * preferred_body_center_offset_x -
+                body_center_shift_x;
+            const double candidate_offset_y =
+                offset_scale * preferred_body_center_offset_y -
+                body_center_shift_y;
+            const tf2::Vector3 platform_place_offset = tf2::quatRotate(
+                platform_orientation,
+                tf2::Vector3(
+                    candidate_offset_x,
+                    candidate_offset_y,
+                    0.0));
+
+            const tf2::Transform candidate_base_to_bag(
+                release_bag_orientation,
+                platform_top_position +
+                    platform_place_offset +
+                    perceived_platform_normal * bag_origin_clearance);
+            const tf2::Transform candidate_base_to_tcp =
+                candidate_base_to_bag * bag_to_tcp;
+
+            geometry_msgs::msg::Pose candidate_place_pose;
+            candidate_place_pose.position.x =
+                candidate_base_to_tcp.getOrigin().x();
+            candidate_place_pose.position.y =
+                candidate_base_to_tcp.getOrigin().y();
+            candidate_place_pose.position.z =
+                candidate_base_to_tcp.getOrigin().z();
+            candidate_place_pose.orientation = tf2::toMsg(
+                candidate_base_to_tcp.getRotation());
+
+            const double horizontal_radius = std::hypot(
+                candidate_place_pose.position.x,
+                candidate_place_pose.position.y);
+            if (horizontal_radius <
+                platform_place_side_approach_distance + 1.0e-3)
+            {
+                ++workspace_rejections;
+                continue;
+            }
+            geometry_msgs::msg::Pose candidate_support_approach_pose =
+                candidate_place_pose;
+            candidate_support_approach_pose.position.x +=
+                perceived_platform_normal.x() *
+                platform_support_approach_height;
+            candidate_support_approach_pose.position.y +=
+                perceived_platform_normal.y() *
+                platform_support_approach_height;
+            candidate_support_approach_pose.position.z +=
+                perceived_platform_normal.z() *
+                platform_support_approach_height;
+            geometry_msgs::msg::Pose candidate_pre_place_pose =
+                candidate_support_approach_pose;
+            candidate_pre_place_pose.position.x -=
+                platform_place_side_approach_distance *
+                candidate_place_pose.position.x / horizontal_radius;
+            candidate_pre_place_pose.position.y -=
+                platform_place_side_approach_distance *
+                candidate_place_pose.position.y / horizontal_radius;
+
+            if (!target_inside_workspace(candidate_place_pose) ||
+                !target_inside_workspace(candidate_support_approach_pose) ||
+                !target_inside_workspace(candidate_pre_place_pose))
+            {
+                ++workspace_rejections;
+                continue;
+            }
+
+            const auto pre_place_target = requestCollisionAwareIKTarget(
+                node,
+                compute_ik_client,
+                arm.getName(),
+                candidate_pre_place_pose,
+                "tcp_link",
+                seed,
+                platform_place_ik_timeout);
+            if (!pre_place_target)
+            {
+                ++ik_rejections;
+                continue;
+            }
+            const auto release_target = requestCollisionAwareIKTarget(
+                node,
+                compute_ik_client,
+                arm.getName(),
+                candidate_support_approach_pose,
+                "tcp_link",
+                *pre_place_target,
+                platform_place_ik_timeout);
+            if (!release_target)
+            {
+                ++ik_rejections;
+                continue;
+            }
+            const auto support_target = requestCollisionAwareIKTarget(
+                node,
+                compute_ik_client,
+                arm.getName(),
+                candidate_place_pose,
+                "tcp_link",
+                *release_target,
+                platform_place_ik_timeout);
+            if (!support_target)
+            {
+                ++ik_rejections;
+                continue;
+            }
+            if (minimumPhysicalJointMargin(*pre_place_target) <
+                    dynamic_carry_min_joint_limit_margin ||
+                minimumPhysicalJointMargin(*release_target) <
+                    dynamic_carry_min_joint_limit_margin ||
+                minimumPhysicalJointMargin(*support_target) <
+                    dynamic_carry_min_joint_limit_margin)
+            {
+                ++margin_rejections;
+                continue;
+            }
+
+            MoveGroupInterface::Plan candidate_plan;
+            if (!planJointTarget(
+                    arm,
+                    *pre_place_target,
+                    candidate_plan,
+                    max_carry_wrist_rotation))
+            {
+                ++planning_rejections;
+                continue;
+            }
+            const auto candidate_metrics = evaluateCarryTrajectory(
+                arm, candidate_plan.trajectory_);
+            if (!candidate_metrics)
+            {
+                ++stability_rejections;
+                continue;
+            }
+            double side_joint_motion = 0.0;
+            for (const auto& joint_name : arm_joint_names)
+            {
+                side_joint_motion += std::abs(
+                    support_target->at(joint_name) -
+                    pre_place_target->at(joint_name));
+            }
+            const double complete_joint_motion =
+                candidate_metrics->total_joint_motion +
+                side_joint_motion;
+            const bool candidate_stable =
+                candidate_metrics->maximum_vertical_tilt <=
+                    platform_place_max_vertical_tilt + 1.0e-6 &&
+                candidate_metrics->maximum_joint6_velocity <=
+                    dynamic_carry_max_joint6_velocity + 1.0e-6 &&
+                candidate_metrics->maximum_joint6_acceleration <=
+                    dynamic_carry_max_joint6_acceleration + 1.0e-6 &&
+                complete_joint_motion <=
+                    dynamic_carry_max_total_joint_motion + 1.0e-6 &&
+                trajectoryPreservesVerticalGripper(
+                    arm,
+                    candidate_plan.trajectory_,
+                    candidate_place_pose.orientation,
+                    preset_carry_max_orientation_deviation,
+                    platform_place_max_vertical_tilt,
+                    true);
+            if (!candidate_stable)
+            {
+                ++stability_rejections;
+                continue;
+            }
+
+            const double score = complete_joint_motion;
+            RCLCPP_INFO(
+                node->get_logger(),
+                "Platform place candidate yaw=%+.3f, offset scale=%.2f "
+                "accepted: score=%.3f, local offset=(%+.4f, %+.4f), "
+                "edge clearance=(%.4f, "
+                "%.4f), fingertip downward angle=%.3f rad, horizontal "
+                "approach=%.3f m, support descent=%.3f m, lowest-body "
+                "clearance=%.3f m.",
+                candidate_bag_yaw,
+                offset_scale,
+                score,
+                candidate_offset_x,
+                candidate_offset_y,
+                perceived_platform_size_x / 2.0 -
+                    std::abs(
+                        candidate_offset_x + body_center_shift_x) -
+                    footprint_half_x,
+                perceived_platform_size_y / 2.0 -
+                    std::abs(
+                        candidate_offset_y + body_center_shift_y) -
+                    footprint_half_y,
+                std::asin(std::clamp(
+                    release_fingertip_downward_component,
+                    -1.0,
+                    1.0)),
+                platform_place_side_approach_distance,
+                platform_support_approach_height,
+                place_release_clearance);
+            if (score < best_place_score)
+            {
+                best_place_score = score;
+                perceived_pre_place_plan = std::move(candidate_plan);
+                pre_place_metrics = candidate_metrics;
+                place_pose = candidate_place_pose;
+                side_transfer_pose = candidate_pre_place_pose;
+                platform_support_approach_pose =
+                    candidate_support_approach_pose;
+                selected_place_bag_yaw = candidate_bag_yaw;
+                selected_place_offset_x = candidate_offset_x;
+                selected_place_offset_y = candidate_offset_y;
+                selected_place_edge_clearance_x =
+                    perceived_platform_size_x / 2.0 -
+                    std::abs(
+                        candidate_offset_x + body_center_shift_x) -
+                    footprint_half_x;
+                selected_place_edge_clearance_y =
+                    perceived_platform_size_y / 2.0 -
+                    std::abs(
+                        candidate_offset_y + body_center_shift_y) -
+                    footprint_half_y;
+                selected_fingertip_downward_angle = std::asin(std::clamp(
+                    release_fingertip_downward_component,
+                    -1.0,
+                    1.0));
+                selected_bag_origin_clearance = bag_origin_clearance;
+                selected_place_offset_scale = offset_scale;
+                perceived_pre_place_planned = true;
+            }
+            // The scales are ordered from the calibrated position inward.
+            // Once this yaw has a fully safe candidate, do not replace it
+            // with a less preferred centre-shifted landing point.
+            break;
+            }
+        }
+
+        if (!perceived_pre_place_planned)
+        {
+            publish_carry_status(
+                "FAILED_HOLDING",
+                "platform_found_but_complete_pre_place_path_unsafe",
+                &selected_carry_metrics);
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Platform was found, but no upright horizontal-side-place "
+                "candidate passed the complete loaded-arm envelope: "
+                "release_orientation=%zu, footprint=%zu, workspace=%zu, "
+                "IK=%zu, margin=%zu, planning=%zu, stability=%zu.",
+                release_orientation_rejections,
+                footprint_rejections,
+                workspace_rejections,
+                ik_rejections,
+                margin_rejections,
+                planning_rejections,
+                stability_rejections);
+            return finish(1);
+        }
+        publish_carry_status(
+            "PLATFORM_FOUND",
+            "unique_marker_582_and_upright_side_place_path_validated",
+            pre_place_metrics ? &(*pre_place_metrics) : nullptr);
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Platform top=(%.3f, %.3f, %.3f); release TCP=(%.3f, "
+            "%.3f, %.3f), selected upright bag yaw=%+.3f, platform "
+            "local offset=(%+.4f, %+.4f), offset scale=%.2f, edge "
+            "clearance=(%.4f, "
+            "%.4f), fingertip downward angle=%.3f rad, horizontal side "
+            "approach=%.3f m, support approach height=%.3f m, tilted "
+            "bag-origin clearance=%.3f m, lowest-body clearance=%.3f m.",
+            platform_top->pose.position.x,
+            platform_top->pose.position.y,
+            platform_top->pose.position.z,
+            place_pose.position.x,
+            place_pose.position.y,
+            place_pose.position.z,
+            selected_place_bag_yaw,
+            selected_place_offset_x,
+            selected_place_offset_y,
+            selected_place_offset_scale,
+            selected_place_edge_clearance_x,
+            selected_place_edge_clearance_y,
+            selected_fingertip_downward_angle,
+            platform_place_side_approach_distance,
+            platform_support_approach_height,
+            selected_bag_origin_clearance,
+            place_release_clearance);
+    }
+
     if (!place_after_pick && return_to_grasp_before_release)
     {
         bool lowered_to_grasp = false;
@@ -4978,14 +7029,14 @@ int main(int argc, char** argv)
     {
         RCLCPP_INFO(
             node->get_logger(),
-            "Reducing carry motion scaling: velocity=%.2f, "
-            "acceleration=%.3f",
-            carry_velocity_scaling_factor,
-            carry_acceleration_scaling_factor);
+            "Using dedicated loaded-place scaling: velocity=%.4f, "
+            "acceleration=%.6f",
+            platform_place_velocity_scaling_factor,
+            platform_place_acceleration_scaling_factor);
         arm.setMaxVelocityScalingFactor(
-            carry_velocity_scaling_factor);
+            platform_place_velocity_scaling_factor);
         arm.setMaxAccelerationScalingFactor(
-            carry_acceleration_scaling_factor);
+            platform_place_acceleration_scaling_factor);
 
         if (post_lift_joint5_raise_angle > 0.0)
         {
@@ -5040,7 +7091,27 @@ int main(int argc, char** argv)
             }
         }
 
-        if (use_preset_place_joints)
+        if (perception_guided_place_after_carry)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "10. Executing the prevalidated loaded-arm path to the "
+                "perceived platform pre-place pose.");
+            if (!perceived_pre_place_planned ||
+                arm.execute(perceived_pre_place_plan) !=
+                    moveit::core::MoveItErrorCode::SUCCESS)
+            {
+                arm.stop();
+                publish_carry_status(
+                    "FAILED_HOLDING",
+                    "pre_place_execution_failed_hold_preserved",
+                    &selected_carry_metrics);
+                return finish(1);
+            }
+            arm.stop();
+            std::this_thread::sleep_for(300ms);
+        }
+        else if (use_preset_place_joints)
         {
             RCLCPP_INFO(
                 node->get_logger(),
@@ -5079,8 +7150,8 @@ int main(int argc, char** argv)
                     arm,
                     side_transfer_pose,
                     0.95,
-                    carry_velocity_scaling_factor,
-                    carry_acceleration_scaling_factor))
+                    platform_place_velocity_scaling_factor,
+                    platform_place_acceleration_scaling_factor))
             {
                 RCLCPP_ERROR(
                     node->get_logger(),
@@ -5092,7 +7163,101 @@ int main(int argc, char** argv)
             }
         }
 
-        if (use_preset_place_joints)
+        if (perception_guided_place_after_carry)
+        {
+            RCLCPP_INFO(
+                node->get_logger(),
+                "11. Planning the complete horizontal side advance from "
+                "the base-side pre-place point to the elevated support "
+                "approach; no partial Cartesian path may run.");
+            moveit_msgs::msg::RobotTrajectory platform_side_advance_plan;
+            const bool side_advance_planned = planCartesian(
+                arm,
+                platform_support_approach_pose,
+                platform_side_advance_plan,
+                1.0,
+                platform_place_velocity_scaling_factor,
+                platform_place_acceleration_scaling_factor);
+            const auto side_advance_metrics = side_advance_planned
+                ? evaluateCarryTrajectory(arm, platform_side_advance_plan)
+                : std::nullopt;
+            const bool side_advance_safe = side_advance_planned &&
+                side_advance_metrics &&
+                side_advance_metrics->maximum_vertical_tilt <=
+                    platform_place_max_vertical_tilt + 1.0e-6 &&
+                side_advance_metrics->maximum_joint6_delta <=
+                    max_carry_wrist_rotation + 1.0e-6 &&
+                side_advance_metrics->maximum_joint6_velocity <=
+                    dynamic_carry_max_joint6_velocity + 1.0e-6 &&
+                side_advance_metrics->maximum_joint6_acceleration <=
+                    dynamic_carry_max_joint6_acceleration + 1.0e-6 &&
+                trajectoryPreservesVerticalGripper(
+                    arm,
+                    platform_side_advance_plan,
+                    platform_support_approach_pose.orientation,
+                    preset_carry_max_orientation_deviation,
+                    platform_place_max_vertical_tilt,
+                    true) &&
+                trajectoryMaintainsDownwardReleaseFingertips(
+                    arm,
+                    platform_side_advance_plan,
+                    perceived_platform_normal,
+                    platform_release_minimum_fingertip_downward_angle);
+            if (!side_advance_safe ||
+                arm.execute(platform_side_advance_plan) !=
+                    moveit::core::MoveItErrorCode::SUCCESS)
+            {
+                arm.stop();
+                publish_carry_status(
+                    "FAILED_HOLDING",
+                    "platform_horizontal_side_advance_failed_hold_preserved",
+                    &selected_carry_metrics);
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "The complete horizontal platform side advance was "
+                    "unavailable or failed; preserving the loaded gripper "
+                    "hold.");
+                return finish(1);
+            }
+            arm.stop();
+
+            RCLCPP_INFO(
+                node->get_logger(),
+                "11.2. Descending %.3f m along the measured platform "
+                "normal in %d complete Cartesian segments until the "
+                "lowest rigid-bag point is %.3f m above the top surface.",
+                platform_support_approach_height,
+                platform_support_descent_steps,
+                place_release_clearance);
+            if (!moveCartesianInSegments(
+                    arm,
+                    platform_support_approach_pose,
+                    place_pose,
+                    platform_support_descent_steps,
+                    "Platform support descent",
+                    platform_place_velocity_scaling_factor,
+                    platform_place_acceleration_scaling_factor,
+                    1.0))
+            {
+                arm.stop();
+                publish_carry_status(
+                    "FAILED_HOLDING",
+                    "platform_support_descent_failed_hold_preserved",
+                    &selected_carry_metrics);
+                RCLCPP_ERROR(
+                    node->get_logger(),
+                    "The complete platform-normal support descent failed; "
+                    "preserving the loaded gripper hold.");
+                return finish(1);
+            }
+            arm.stop();
+            publish_carry_status(
+                "PLACE_REACHED",
+                "bag_bottom_at_support_clearance_release_pending",
+                side_advance_metrics
+                    ? &(*side_advance_metrics) : nullptr);
+        }
+        else if (use_preset_place_joints)
         {
             RCLCPP_INFO(
                 node->get_logger(),
@@ -5127,8 +7292,8 @@ int main(int argc, char** argv)
                     place_pose,
                     place_descent_steps,
                     "Place descent",
-                    carry_velocity_scaling_factor,
-                    carry_acceleration_scaling_factor))
+                    platform_place_velocity_scaling_factor,
+                    platform_place_acceleration_scaling_factor))
             {
                 RCLCPP_ERROR(
                     node->get_logger(),
@@ -5146,7 +7311,8 @@ int main(int argc, char** argv)
 
         RCLCPP_INFO(
             node->get_logger(),
-            "Holding the release pose for %.2f seconds before detaching",
+            "Holding the collision-modeled support-clearance pose for %.2f "
+            "seconds before the measured physical height correction",
             pre_release_settle_seconds);
         std::this_thread::sleep_for(
             std::chrono::duration<double>(
@@ -5166,6 +7332,69 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(300ms);
     }
 
+    if (perception_guided_place_after_carry &&
+        platform_physical_support_extra_descent > 1.0e-6)
+    {
+        const geometry_msgs::msg::Pose physical_support_start_pose =
+            arm.getCurrentPose("tcp_link").pose;
+        geometry_msgs::msg::Pose physical_support_pose =
+            physical_support_start_pose;
+        physical_support_pose.position.x -=
+            perceived_platform_normal.x() *
+            platform_physical_support_extra_descent;
+        physical_support_pose.position.y -=
+            perceived_platform_normal.y() *
+            platform_physical_support_extra_descent;
+        physical_support_pose.position.z -=
+            perceived_platform_normal.z() *
+            platform_physical_support_extra_descent;
+
+        RCLCPP_WARN(
+            node->get_logger(),
+            "11.6. Applying the measured physical support-height "
+            "correction: descending an additional %.3f m along the "
+            "negative platform normal in %d complete segments while the "
+            "real gripper effort hold remains latched. The virtual bag is "
+            "detached, but robot/camera links and the measured platform "
+            "remain collision checked.",
+            platform_physical_support_extra_descent,
+            platform_physical_support_extra_descent_steps);
+        if (!moveCartesianInSegments(
+                arm,
+                physical_support_start_pose,
+                physical_support_pose,
+                platform_physical_support_extra_descent_steps,
+                "Physical platform-support calibration descent",
+                platform_place_velocity_scaling_factor,
+                platform_place_acceleration_scaling_factor,
+                1.0))
+        {
+            arm.stop();
+            publish_carry_status(
+                "FAILED_HOLDING",
+                "physical_platform_support_descent_failed_hold_preserved",
+                &selected_carry_metrics);
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "The measured physical support-height correction failed; "
+                "preserving the gripper hold and refusing release/homing.");
+            return finish(1);
+        }
+        arm.stop();
+        publish_carry_status(
+            "SUPPORT_REACHED",
+            "physical_gap_corrected_platform_support_release_pending",
+            &selected_carry_metrics);
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Holding the physically corrected support pose for %.2f "
+            "seconds before release.",
+            platform_physical_support_settle_seconds);
+        std::this_thread::sleep_for(
+            std::chrono::duration<double>(
+                platform_physical_support_settle_seconds));
+    }
+
     if (gazebo_grasp_locked)
     {
         RCLCPP_INFO(
@@ -5182,12 +7411,22 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(200ms);
     }
 
+    const double initial_release_half_width =
+        perception_guided_place_after_carry
+        ? platform_release_extract_half_width
+        : gripper_release_open;
     RCLCPP_INFO(
         node->get_logger(),
-        "12. Atomically handing gripper hold to the monotonic release "
-        "trajectory; release half-width is locked to the pregrasp "
-        "half-width %.3f m",
-        gripper_pregrasp_open);
+        perception_guided_place_after_carry
+            ? "12. Atomically handing gripper hold to the monotonic "
+              "supported-release trajectory; opening first to the %.3f m "
+              "extraction half-width so both fingers fit through the "
+              "handle before the normal %.3f m opening is restored."
+            : "12. Atomically handing gripper hold to the monotonic "
+              "release trajectory; release half-width is %.3f m "
+              "(normal open half-width %.3f m).",
+        initial_release_half_width,
+        gripper_release_open);
 
     if (!force_manager.switchToPositionControl())
     {
@@ -5201,23 +7440,14 @@ int main(int argc, char** argv)
 
     if (!setGripperPosition(
             gripper,
-            gripper_pregrasp_open,
+            initial_release_half_width,
             gripper_open_velocity_scale,
             gripper_acceleration_scale))
     {
         RCLCPP_ERROR(
             node->get_logger(),
-            "Failed to reopen gripper.");
+            "Failed to open the gripper for release/extraction.");
         return finish(1);
-    }
-
-    if (preset_carry_after_grasp &&
-        dynamic_carry_target_selection)
-    {
-        publish_carry_status(
-            "RELEASED",
-            "payload_released_carry_interlock_must_be_cleared",
-            nullptr);
     }
 
     if (moveit_object_attached)
@@ -5227,7 +7457,18 @@ int main(int argc, char** argv)
             {"takeaway_bag"});
     }
 
-    std::this_thread::sleep_for(500ms);
+    const double post_release_settle_seconds =
+        perception_guided_place_after_carry
+        ? platform_post_release_settle_seconds
+        : 0.5;
+    RCLCPP_INFO(
+        node->get_logger(),
+        "Waiting %.2f seconds for the released payload to settle before "
+        "retreat.",
+        post_release_settle_seconds);
+    std::this_thread::sleep_for(
+        std::chrono::duration<double>(
+            post_release_settle_seconds));
 
     if (!place_after_pick && retreat_after_pick_only)
     {
@@ -5271,14 +7512,16 @@ int main(int argc, char** argv)
             tf2::quatRotate(
                 place_retreat_orientation,
                 tf2::Vector3(0.0, 0.0, -1.0));
-        place_retreat_direction.setZ(0.0);
+        if (!perception_guided_place_after_carry)
+        {
+            place_retreat_direction.setZ(0.0);
+        }
 
         if (place_retreat_direction.length2() < 1.0e-8)
         {
             RCLCPP_ERROR(
                 node->get_logger(),
-                "The TCP front-to-back axis has no horizontal component; "
-                "post-place retreat is unsafe.");
+                "The selected post-place retreat direction is invalid.");
             return finish(1);
         }
         place_retreat_direction.normalize();
@@ -5291,32 +7534,93 @@ int main(int argc, char** argv)
         place_retreat_pose.position.y +=
             place_retreat_direction.y() *
             place_retreat_distance;
+        place_retreat_pose.position.z +=
+            place_retreat_direction.z() *
+            place_retreat_distance;
 
         RCLCPP_INFO(
             node->get_logger(),
-            "13. Retracting gripper from front to back %.3f m in %d "
-            "horizontal segments after release "
-            "(world direction=(%.3f, %.3f, 0.000))",
+            perception_guided_place_after_carry
+                ? "13. Extracting the partially opened gripper %.3f m "
+                  "along -TCP local Z in %d complete segments after the "
+                  "platform has taken the payload "
+                  "(base direction=(%.3f, %.3f, %.3f))"
+                : "13. Retracting gripper from front to back %.3f m in %d "
+                  "horizontal segments after release "
+                  "(world direction=(%.3f, %.3f, %.3f))",
             place_retreat_distance,
             place_retreat_steps,
             place_retreat_direction.x(),
-            place_retreat_direction.y());
+            place_retreat_direction.y(),
+            place_retreat_direction.z());
 
         if (!moveCartesianInSegments(
                 arm,
                 place_retreat_start_pose,
                 place_retreat_pose,
                 place_retreat_steps,
-                "Post-place front-to-back retreat",
-                arm_velocity_scaling_factor,
-                arm_acceleration_scaling_factor))
+                perception_guided_place_after_carry
+                    ? "Post-place axial handle extraction"
+                    : "Post-place front-to-back retreat",
+                platform_extract_velocity_scaling_factor,
+                platform_extract_acceleration_scaling_factor,
+                perception_guided_place_after_carry ? 1.0 : 0.95))
         {
             RCLCPP_ERROR(
                 node->get_logger(),
-                "Post-place front-to-back retreat failed; "
+                "Post-place retreat failed; "
                 "not attempting homing.");
             return finish(1);
         }
+    }
+
+    if (perception_guided_place_after_carry)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "13.5. Handle extraction completed; opening from %.3f m to "
+            "the normal %.3f m half-width only after the fingers are clear.",
+            platform_release_extract_half_width,
+            gripper_release_open);
+        if (!setGripperPosition(
+                gripper,
+                gripper_release_open,
+                gripper_open_velocity_scale,
+                gripper_acceleration_scale))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Handle extraction succeeded but the final normal gripper "
+                "opening failed; not attempting homing.");
+            return finish(1);
+        }
+    }
+
+    if (pickup_platform_removed_for_support)
+    {
+        RCLCPP_INFO(
+            node->get_logger(),
+            "Restoring the pickup-platform collision surface after handle "
+            "extraction and before final homing.");
+        if (!scene.applyCollisionObject(
+                makeBoxObstacle("base_link", platform)))
+        {
+            RCLCPP_ERROR(
+                node->get_logger(),
+                "Could not restore the pickup-platform collision model; "
+                "not attempting homing.");
+            return finish(1);
+        }
+        std::this_thread::sleep_for(300ms);
+    }
+
+    if (preset_carry_after_grasp &&
+        dynamic_carry_target_selection)
+    {
+        publish_carry_status(
+            "RELEASED",
+            "payload_supported_handle_extracted_carry_interlock_clear",
+            nullptr);
     }
 
     if (return_to_zero_after_pick)

@@ -213,7 +213,11 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument("gripper_val_mutiple", default_value="2"),
         DeclareLaunchArgument("bridge_rate_hz", default_value="50.0"),
-        DeclareLaunchArgument("feedback_timeout", default_value="0.25"),
+        # The PiPER SDK normally publishes much faster than this, but CAN/SDK
+        # delivery has shown occasional healthy gaps around 0.33 s on the real
+        # system.  Keep stale-feedback locking enabled while avoiding false
+        # locks between consecutive observation waypoints.
+        DeclareLaunchArgument("feedback_timeout", default_value="0.50"),
         DeclareLaunchArgument("max_start_error", default_value="0.03"),
         DeclareLaunchArgument("max_tracking_error", default_value="0.20"),
         DeclareLaunchArgument(

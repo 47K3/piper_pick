@@ -134,7 +134,7 @@ def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
     assert config["lift_acceleration_scaling_factor"] <= 0.003
     assert config["lift_target_bag_ground_z"] == 0.05
     assert 0.5 <= config["gripper_force"] <= 3.0
-    assert config["place_retreat_distance"] == 0.03
+    assert config["place_retreat_distance"] == 0.05
     assert config["zero_named_target"] == "safe_park"
     assert config["move_to_named_pregrasp"] is False
     assert config["pregrasp_joint2_offset"] == -0.10
@@ -304,7 +304,7 @@ def test_safe_park_matches_safe_disable_target():
     assert '<joint name="joint5" value="0.35"/>' in srdf
 
 
-def test_vertical_carry_policy_dynamically_uses_compact_taught_reference():
+def test_planar_carry_policy_uses_positive_joint6_compact_reference():
     global_config = yaml.safe_load(
         _read("config/takeaway_bag_pick_real.yaml")
     )
@@ -328,11 +328,15 @@ def test_vertical_carry_policy_dynamically_uses_compact_taught_reference():
     assert "preserve_grasp_wrist_during_direct_carry" not in pick
     assert pick["carry_pose_joints"] == expected
     assert pick["max_carry_wrist_rotation"] == 0.75
-    assert pick["dynamic_carry_yaw_search_range"] == 0.80
-    assert pick["dynamic_carry_yaw_search_step"] == 0.20
+    assert pick["dynamic_carry_orientation_tilt_range"] == 0.60
+    assert pick["dynamic_carry_orientation_tilt_step"] == 0.15
+    assert pick["dynamic_carry_joint6_target"] == 1.57079632679
+    assert pick["dynamic_carry_joint6_target_tolerance"] == 0.15
+    assert pick["dynamic_carry_max_abs_tcp_y"] == 0.04
     assert pick["dynamic_carry_ik_timeout"] == 0.25
     assert pick["dynamic_carry_min_joint_limit_margin"] == 0.10
-    assert pick["dynamic_carry_max_total_joint_motion"] == 5.0
+    assert pick["dynamic_carry_max_total_joint_motion"] == 5.25
+    assert pick["dynamic_carry_max_joint6_delta"] == 0.95
     assert pick["dynamic_carry_max_joint6_velocity"] == 0.10
     assert pick["dynamic_carry_max_joint6_acceleration"] == 0.65
     assert pick["dynamic_carry_max_tcp_radius"] == 0.23
@@ -393,10 +397,13 @@ def test_vertical_carry_policy_dynamically_uses_compact_taught_reference():
     assert '"direct_carry_max_vertical_tilt"' in source
     assert "planCartesian" in source
     assert "trajectoryPreservesVerticalGripper" in source
-    assert "planDynamicVerticalCarry" in source
-    assert "verticalCarryOrientation" in source
+    assert "planDynamicPlanarCarry" in source
     assert "evaluateCarryTrajectory" in source
-    assert "No exact-vertical dynamic carry candidate" in source
+    assert "No dynamic +pi/2-wrist planar carry candidate" in source
+    assert "base XOZ plane" in source
+    assert "gripper verticality is intentionally not a carry constraint" in source
+    assert "endpoint_tcp_y" in source
+    assert "joint6_target_error" in source
     assert "before a separate mobile-base" in source
     assert "safety controller may consider walking" in source
     assert '"~/carry_status"' in source
@@ -407,6 +414,106 @@ def test_vertical_carry_policy_dynamically_uses_compact_taught_reference():
     assert "Direct carry motion failed after closure" in source
     assert "the latched gripper hold and stopping the task" in source
     assert "transform.rotation()(2, 1)" in source
+
+
+def test_post_carry_platform_place_is_calibration_blocked_and_hold_safe():
+    config = yaml.safe_load(
+        _read("config/takeaway_bag_pick_real.yaml")
+    )["pick_takeaway_bag"]["ros__parameters"]
+    source = _read("src/pick_by_xyz.cpp")
+    cmake = _read("CMakeLists.txt")
+
+    assert config["perception_guided_place_after_carry"] is False
+    assert config["platform_scan_yaw_offsets"][0] == 0.0
+    assert config["platform_scan_tcp_z_offsets"][0] == 0.0
+    assert len(config["platform_scan_tcp_z_offsets"]) == len(
+        config["platform_scan_yaw_offsets"]
+    )
+    assert config["platform_scan_tcp_tilt_offsets"] == [0.0, 0.30, 0.60]
+    assert len(config["platform_scan_tcp_tilt_offsets"]) == len(
+        config["platform_scan_yaw_offsets"]
+    )
+    assert min(config["platform_scan_tcp_z_offsets"]) < 0.0
+    assert config["platform_scan_joint6_target"] == 1.57079632679
+    assert config["platform_scan_joint6_target_tolerance"] == 0.15
+    assert config["platform_direct_joint1_scan_offsets"] == [
+        0.0, -0.45, 0.45
+    ]
+    assert config["platform_direct_joint1_max_velocity"] == 0.12
+    assert config["platform_direct_joint1_max_acceleration"] == 0.12
+    assert config["platform_direct_joint1_collision_sample_step"] == 0.04
+    assert config["platform_direct_joint1_goal_tolerance"] == 0.03
+    assert config["perceived_platform_size_x"] == 0.255
+    assert config["perceived_platform_size_y"] == 0.230
+    assert config["perceived_platform_size_z"] == 0.390
+    assert config["platform_place_offset_x"] == -0.0075
+    assert config["platform_place_offset_y"] == 0.045
+    assert config["platform_place_side_approach_distance"] == 0.08
+    assert config["platform_place_yaw_candidate_count"] == 48
+    assert config["platform_place_offset_fallback_scales"] == [
+        1.0, 0.5, 0.0
+    ]
+    assert config["platform_place_ik_timeout"] == 0.50
+    assert config["platform_place_velocity_scaling_factor"] == 0.054
+    assert config["platform_place_acceleration_scaling_factor"] == 0.00972
+    assert config["place_release_clearance"] == 0.002
+    assert config["platform_support_approach_height"] == 0.020
+    assert config["platform_support_descent_steps"] == 4
+    assert config["platform_physical_support_extra_descent"] == 0.023
+    assert config["platform_physical_support_extra_descent_steps"] == 8
+    assert config["platform_physical_support_settle_seconds"] == 1.0
+    assert config["platform_remove_pickup_collision_for_support"] is True
+    assert config["platform_release_fingertip_downward_angle"] == 0.07
+    assert (
+        config["platform_release_minimum_fingertip_downward_angle"]
+        == 0.05
+    )
+    assert config["platform_post_release_settle_seconds"] == 1.0
+    assert config["platform_extract_velocity_scaling_factor"] == 0.081
+    assert config["platform_extract_acceleration_scaling_factor"] == 0.0243
+    assert config["platform_release_extract_half_width"] == 0.011
+    assert config["platform_place_max_vertical_tilt"] == 0.65
+    assert config["platform_edge_margin"] == 0.005
+    assert "scripts/aruco_platform_pose_node.py" in cmake
+    assert "scanForPlatformPose" in source
+    assert "resetOrRestartPlatformPerceptionAfterMotion" in source
+    assert "restarting a stationary sample" in source
+    assert "maximum_joint6_limit_adjustment = 0.06" in source
+    assert "Clamping only" in source
+    assert "non-wrist or large-limit solution" in source
+    assert "target_pose.position.z += z_offset" in source
+    assert "reference_orientation * local_camera_tilt" in source
+    assert "Positive " in source
+    assert "local-X tilt points the eye-in-hand camera" in source
+    assert "toward the 390 mm platform" in source
+    assert "executeDirectJoint1Target" in source
+    assert '"/arm_controller/follow_joint_trajectory"' in source
+    assert "GetStateValidity" in source
+    assert "collisionCheckDirectJoint1Path" in source
+    assert "joint2-joint6 remain at their measured values" in source
+    assert "MoveIt planning is not used" in source
+    assert "perceived_drop_platform" in source
+    assert "Platform pose latched in base_link" in source
+    assert "before the perceived platform collision" in source
+    assert 'attached.object.header.frame_id = "tcp_link"' in source
+    assert "base_to_tcp.inverseTimes(base_to_primitive)" in source
+    assert 'arm.getCurrentPose("tcp_link").pose' in source
+    assert "ambiguous_or_scan_unsafe" in source
+    assert "No unambiguous platform top pose was found" in source
+    assert "preserving the loaded gripper " in source
+    assert "upright horizontal-side-place" in source
+    assert "platform_horizontal_side_advance_failed_hold_preserved" in source
+    assert "trajectoryMaintainsDownwardReleaseFingertips" in source
+    assert "platform_release_minimum_fingertip_downward_angle" in source
+    assert "Release fingertip check" in source
+    assert "Platform support descent" in source
+    assert "minimum_body_normal_projection" in source
+    assert "Physical platform-support calibration descent" in source
+    assert "physical_platform_support_descent_failed_hold_preserved" in source
+    assert "switching only the loaded placement stages" in source
+    assert "platform_extract_velocity_scaling_factor" in source
+    assert "Post-place axial handle extraction" in source
+    assert "Restoring the pickup-platform collision surface" in source
 
 
 def test_real_pick_failure_preserves_hold_and_pick_stage_lowers_first():
@@ -422,7 +529,7 @@ def test_real_pick_failure_preserves_hold_and_pick_stage_lowers_first():
     assert '"approach directly from the current arm state."' in source
 
 
-def test_real_pick_locks_release_to_pregrasp_opening():
+def test_real_pick_uses_supported_two_stage_platform_release():
     source = _read("src/pick_by_xyz.cpp")
     config = yaml.safe_load(_read("config/takeaway_bag_pick_real.yaml"))[
         "pick_takeaway_bag"
@@ -430,6 +537,7 @@ def test_real_pick_locks_release_to_pregrasp_opening():
 
     assert config["gripper_pregrasp_open"] == 0.020
     assert config["gripper_release_open"] == 0.020
+    assert config["platform_release_extract_half_width"] == 0.011
     assert config["grasp_insertion_depth"] == 0.0
     assert config["grasp_target_semantics"] == "aruco_relative_tcp"
     assert config["direct_grasp_without_cartesian_alignment"] is True
@@ -466,8 +574,15 @@ def test_real_pick_locks_release_to_pregrasp_opening():
     ):]
     assert (
         "if (!setGripperPosition(\n"
-        "            gripper,\n"
-        "            gripper_pregrasp_open," in release_section
+            "            gripper,\n"
+        "            initial_release_half_width," in release_section
+    )
+    assert "platform_release_extract_half_width" in release_section
+    assert "Post-place axial handle extraction" in release_section
+    assert (
+        "if (!setGripperPosition(\n"
+        "                gripper,\n"
+        "                gripper_release_open," in release_section
     )
 
 

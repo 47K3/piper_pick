@@ -211,6 +211,12 @@ def test_launch_is_standalone_and_uses_existing_moveit_task():
     assert "'grasp_pitch', default_value='1.50'" in source
     assert "'target_timeout', default_value='1200.0'" in source
     assert 'MOVE_REAL_PIPER_VISION_PICK_HOLD' in source
+    assert 'MOVE_REAL_PIPER_VISION_PICK_PLATFORM_PLACE' in source
+    assert "executable='aruco_platform_pose_node.py'" in source
+    assert "'platform_place',\n            default_value='false'" in source
+    assert "'perception_guided_place_after_carry': platform_place" in source
+    assert '_validate_platform_calibration' in source
+    assert 'blocked before any pick motion' in source
 
 
 def test_fast_motion_profile_is_bounded_and_keeps_safety_invariants():
@@ -273,6 +279,21 @@ def test_local_config_keeps_calibration_and_global_config_owns_motion():
     ]
     assert perception['target_frame'] == 'base_link'
     assert perception['stable_sample_count'] >= 10
+
+    platform = config['aruco_platform_pose']['ros__parameters']
+    assert platform['marker_id'] == 582
+    assert platform['marker_to_top_configured'] is True
+    assert platform['marker_to_top_xyz'] == [0.062, 0.065, -0.1275]
+    assert platform['marker_to_top_quaternion'] == [-0.5, 0.5, 0.5, 0.5]
+    assert platform['minimum_marker_distance_to_tcp'] >= 0.25
+    assert platform['image_check_period_seconds'] == 0.10
+    assert (
+        platform['image_check_period_seconds']
+        < platform['marker_count_max_age_seconds']
+    )
+    assert platform['platform_pose_topic'] == (
+        '/takeaway_platform/top_center_pose_base'
+    )
 
     coordinator = config[
         'piper_takeaway_real_demo'
@@ -340,6 +361,12 @@ def test_local_config_keeps_calibration_and_global_config_owns_motion():
     assert task['lift_pitch_offset'] == 0.0
     assert task['reference_bag_yaw'] == -1.57079632679
     assert task['hold_after_lift_seconds'] == 10.0
+    assert task['perception_guided_place_after_carry'] is False
+    assert task['perceived_platform_size_x'] == 0.255
+    assert task['perceived_platform_size_y'] == 0.230
+    assert task['perceived_platform_size_z'] == 0.390
+    assert task['platform_place_offset_x'] == -0.0075
+    assert task['platform_place_offset_y'] == 0.045
     assert task['preset_carry_after_grasp'] is True
     assert task['dynamic_carry_target_selection'] is True
     assert task['direct_carry_after_grasp'] is False
@@ -353,6 +380,11 @@ def test_local_config_keeps_calibration_and_global_config_owns_motion():
         1.569715784,
     ]
     assert task['dynamic_carry_min_joint_limit_margin'] == 0.10
+    assert task['dynamic_carry_orientation_tilt_range'] == 0.60
+    assert task['dynamic_carry_orientation_tilt_step'] == 0.15
+    assert task['dynamic_carry_joint6_target'] == 1.57079632679
+    assert task['dynamic_carry_joint6_target_tolerance'] == 0.15
+    assert task['dynamic_carry_max_abs_tcp_y'] == 0.04
     assert task['dynamic_carry_max_joint6_velocity'] == 0.10
     assert task['dynamic_carry_max_joint6_acceleration'] == 0.65
     assert task['dynamic_carry_max_tcp_radius'] == 0.23
@@ -448,6 +480,9 @@ def test_real_bag_recorder_excludes_camera_images_and_uses_zstd():
     assert module.COMPRESSED_COLOR_TOPIC not in command
     assert module.RAW_COLOR_TOPIC not in command
     assert '/pick_takeaway_bag/carry_status' in command
+    assert '/takeaway_platform/top_center_pose_base_raw' in command
+    assert '/takeaway_platform/top_center_pose_base' in command
+    assert '/takeaway_platform/status' in command
     assert command.count('/go2/imu') == 1
 
     try:
@@ -477,6 +512,22 @@ def test_real_bag_recorder_is_installed_and_documented():
     assert '不记录任何 D435 图像话题' in guide
     assert '--compression-mode file' in guide
     assert 'takeaway_record_real_experiment' in guide
+
+
+def test_ready_executor_requires_a_fresh_lifecycle_before_execute():
+    setup_source = (ROOT / 'setup.py').read_text(encoding='utf-8')
+    source = (
+        ROOT / 'piper_takeaway_real_demo' / 'ready_executor.py'
+    ).read_text(encoding='utf-8')
+    guide = (ROOT / 'README_ZH.md').read_text(encoding='utf-8')
+
+    assert 'takeaway_execute_on_ready = ' in setup_source
+    assert "state != 'READY'" in source
+    assert 'self.observed_non_ready = True' in source
+    assert 'not self.observed_non_ready' in source
+    assert 'self.client.call_async(Trigger.Request())' in source
+    assert 'self.request_future is not None' in source
+    assert 'takeaway_execute_on_ready' in guide
 
 
 def test_pick_task_success_keeps_the_real_coordinator_one_shot():

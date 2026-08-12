@@ -912,7 +912,7 @@ class Go2SceneAssetTests(unittest.TestCase):
             "place_retreat_direction.setZ(0.0)",
             picker_source,
         )
-        self.assertIn("Reducing carry motion scaling:", picker_source)
+        self.assertIn("Using dedicated loaded-place scaling:", picker_source)
         self.assertIn("carry_velocity_scaling_factor", picker_source)
         self.assertIn("carry_acceleration_scaling_factor", picker_source)
         self.assertIn("post_lift_joint5_raise_angle", picker_source)

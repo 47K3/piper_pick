@@ -5,6 +5,32 @@
 
 [EN](README(EN).MD)
 
+## 当前真机交付分支
+
+当前分支 `agent/real-takeaway-pick-place-delivery` 在
+`agent/d435-aruco-handle-pick` 基础上完成了 PiPER + D435 + ArUco 582 的完整真机闭环：
+主动搜寻外卖袋、直达提手抓取、动态稳定携带、旋转 joint1 搜寻交付平台、平台承重放置、
+单调释放、退出和安全归位。
+
+真机操作不要直接照用下方旧版仿真步骤。完整更新清单、硬件与坐标链路、当前参数、逐终端
+实验步骤、安全中止方法和常见问题，统一见
+[真机搜寻抓取携带与平台交付手册](src/piper_takeaway_real_demo/README_ZH.md)。
+
+实验视频不直接提交到 Git 历史。建议把 H.264 MP4 上传到 GitHub Release，只把一张小型
+封面图放入 `docs/media/`，再让 README 的封面链接到 Release 视频；完整命令和 Markdown
+模板见[真机手册第 13 节](src/piper_takeaway_real_demo/README_ZH.md#13-数据readme-视频和发布建议)。
+
+### 当前真机能力摘要
+
+- 抓取端取消额外 20 mm 对准、连续笛卡尔探入和配对回撤，使用实测 ArUco 到 TCP 偏置；
+- 抓取后动态选择紧凑携带姿态，允许受限的 joint6 调整，并检查整条轨迹和袋底净空；
+- 交付端复用 ArUco 582，通过生命周期门禁区分外卖袋与只在携带后露出的平台码；
+- 平台搜索使用三层相机姿态和受保护的 joint1 扫描，放置使用多偏航、多中心回退候选；
+- 平台先承重再释放，夹爪直接单调打开到抓取开度，随后加速退出并返回 `safe_park`；
+- 真机 rosbag 默认排除相机画面，采用分片与 zstd 压缩；实时画面由 `rqt_image_view` 独立观察。
+
+下面保留的是原有 Gazebo 仿真和 PiPER 基础驱动文档，用于仿真回归与底层参考。
+
 ## Go2 载台外卖袋抓取放置实验
 
 本分支提供完整的 Gazebo Classic 仿真实验：Piper 安装在静态 Unitree Go2

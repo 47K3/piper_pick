@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from geometry_msgs.msg import PoseStamped
+import numpy as np
 import yaml
 
 
@@ -59,6 +60,111 @@ def test_pose_average_handles_quaternion_sign_and_reports_spread():
     assert quaternion == (0.0, 0.0, 0.0, 1.0)
     assert math.isclose(position_std, 0.001)
     assert yaw_std == 0.0
+
+
+def test_platform_marker_gate_rejects_duplicate_and_carried_bag_marker():
+    module = load_script('aruco_platform_pose_node.py')
+    ids = np.array([[582], [7], [582]], dtype=np.int32)
+    assert module.matching_marker_count(ids, 582) == 2
+    assert module.matching_marker_count(None, 582) == 0
+
+    assert module.marker_candidate_reason(0, True, 0.50, 0.25) == (
+        False,
+        'platform_marker_not_visible',
+    )
+    assert module.marker_candidate_reason(2, True, 0.50, 0.25) == (
+        False,
+        'ambiguous_multiple_marker_582',
+    )
+    assert module.marker_candidate_reason(1, False, 0.50, 0.25) == (
+        False,
+        'marker_count_stale',
+    )
+    assert module.marker_candidate_reason(1, True, 0.20, 0.25) == (
+        False,
+        'marker_too_close_to_carried_bag',
+    )
+    assert module.marker_candidate_reason(1, True, 0.50, 0.25) == (
+        True,
+        'candidate_accepted',
+    )
+
+
+def test_platform_duplicate_check_throttle_uses_latest_period():
+    module = load_script('aruco_platform_pose_node.py')
+    assert module.periodic_check_due(None, 10.0, 0.10)
+    assert not module.periodic_check_due(10.0, 10.099, 0.10)
+    assert module.periodic_check_due(10.0, 10.10, 0.10)
+
+
+def test_platform_top_horizontal_gate_uses_local_z_axis():
+    module = load_script('aruco_platform_pose_node.py')
+    assert math.isclose(
+        module.local_z_alignment((0.0, 0.0, 0.0, 1.0)),
+        1.0,
+    )
+    half_sqrt = math.sqrt(0.5)
+    assert math.isclose(
+        module.local_z_alignment((half_sqrt, 0.0, 0.0, half_sqrt)),
+        0.0,
+        abs_tol=1.0e-9,
+    )
+
+
+def test_upright_platform_leveling_removes_marker_pose_tilt():
+    module = load_script('aruco_platform_pose_node.py')
+    marker_to_top = (-0.5, 0.5, 0.5, 0.5)
+    top_to_marker = (0.5, -0.5, -0.5, 0.5)
+    tilt = 0.23
+    tilted_top = (0.0, math.sin(tilt / 2.0), 0.0,
+                  math.cos(tilt / 2.0))
+    tilted_marker = module.quaternion_multiply(
+        tilted_top,
+        top_to_marker,
+    )
+    position, quaternion = module.level_upright_platform_pose(
+        ((0.0, 0.0, 0.0), tilted_marker),
+        (0.062, 0.065, -0.1275),
+        marker_to_top,
+    )
+    assert all(math.isclose(left, right, abs_tol=1.0e-9)
+               for left, right in zip(
+                   position,
+                   (0.1275, -0.062, 0.065),
+               ))
+    assert module.local_z_alignment(quaternion) == 1.0
+
+
+def test_platform_top_solution_is_invariant_to_ninety_degree_camera_roll():
+    module = load_script('aruco_platform_pose_node.py')
+    marker_to_top = (-0.5, 0.5, 0.5, 0.5)
+    marker_base = ((0.55, 0.08, 0.09), (0.5, -0.5, -0.5, 0.5))
+    quarter_turn = math.sqrt(0.5)
+    base_from_camera = (quarter_turn, 0.0, 0.0, quarter_turn)
+    camera_from_base = (-quarter_turn, 0.0, 0.0, quarter_turn)
+    marker_camera_quaternion = module.quaternion_multiply(
+        camera_from_base,
+        marker_base[1],
+    )
+    recovered_marker_quaternion = module.quaternion_multiply(
+        base_from_camera,
+        marker_camera_quaternion,
+    )
+
+    expected = module.level_upright_platform_pose(
+        marker_base,
+        (0.062, 0.065, -0.1275),
+        marker_to_top,
+    )
+    recovered = module.level_upright_platform_pose(
+        (marker_base[0], recovered_marker_quaternion),
+        (0.062, 0.065, -0.1275),
+        marker_to_top,
+    )
+    assert all(math.isclose(left, right, abs_tol=1.0e-9)
+               for left, right in zip(expected[0], recovered[0]))
+    assert all(math.isclose(left, right, abs_tol=1.0e-9)
+               for left, right in zip(expected[1], recovered[1]))
 
 
 def test_pick_input_rejects_wrong_frame_and_workspace():

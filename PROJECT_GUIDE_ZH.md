@@ -1,8 +1,14 @@
 # PiPER + D435 + ArUco + MoveIt + Go2W 项目综合手册
 
+> **当前真机文档提示（2026-08-12）**：本文保留历史架构、仿真和早期抓取说明，部分
+> 真机参数已经被后续实验替代。`agent/real-takeaway-pick-place-delivery` 的唯一当前操作
+> 手册是
+> [src/piper_takeaway_real_demo/README_ZH.md](src/piper_takeaway_real_demo/README_ZH.md)；
+> 真机运行、安全恢复、平台交付、记录与视频发布均以该文档和当前 YAML 为准。
+
 > 文档版本：2026-08-09
 > 工作区：`/home/zyw/piper_pick_ws`
-> 当前开发分支：`agent/d435-aruco-handle-pick`
+> 历史文档基线分支：`agent/d435-aruco-handle-pick`
 
 本文是当前工作区的统一入口文档，介绍项目目标、目录结构、坐标关系、构建方法、
 仿真实验、手眼标定、D435/ArUco 识别、PiPER 真机抓取、实验复现、Go2W 接口、

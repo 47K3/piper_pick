@@ -227,30 +227,159 @@ pick_takeaway_bag:
     place_ground_z: -0.14
     transport_min_bag_ground_z: 0.10
     place_descent_steps: 4
-    place_release_clearance: 0.02
+    # In perception-guided delivery this is the clearance from the lowest
+    # rigid-bag corner to the measured platform top, not the tilted bag-origin
+    # height.  The planner derives the required origin height per candidate.
+    # Two millimetres avoids a numerical collision while letting the bag take
+    # its weight on the platform as soon as the gripper releases its handle.
+    place_release_clearance: 0.002
     pre_release_settle_seconds: 1.5
     use_preset_place_joints: true
-    # Joint-6 total travel remains a secondary guard. Stability is primarily
-    # enforced from the TCP vertical axis, joint rates, joint-limit margin,
-    # compact carry radius, bag-bottom clearance, and complete-path collision
-    # checking. 0.75 rad accepts the observed 0.500/0.674 rad cases while the
-    # earlier 0.791 rad case remains rejected pending payload testing.
+    # Optional post-carry visual delivery mode.  The guarded real launch
+    # enables it only with platform_place:=true.  The platform perception
+    # node must first have a measured marker-side -> top-centre transform.
+    perception_guided_place_after_carry: false
+    platform_pose_topic: /takeaway_platform/top_center_pose_base
+    platform_perception_start_service: /aruco_platform_pose/start
+    platform_perception_reset_service: /aruco_platform_pose/reset_filter
+    platform_perception_stop_service: /aruco_platform_pose/stop
+    platform_pose_max_age: 1.0
+    # D435 runs at 6 Hz and the stability filter needs 12 accepted frames.
+    # Four seconds leaves margin for one short TF/image synchronization gap.
+    platform_scan_dwell_seconds: 4.0
+    # The 390 mm platform is below the nearly horizontal optical axis of the
+    # compact carry posture.  ArUco/TF handles the approximately 90-degree
+    # image roll; these MoveIt poses progressively lower the TCP and add a
+    # positive local-X wrist tilt, which points the camera farther downward.
+    # They deliberately do not impose the former vertical-gripper constraint.
+    platform_scan_yaw_offsets: [0.0, 0.0, 0.0]
+    platform_scan_tcp_z_offsets: [0.0, -0.04, -0.08]
+    platform_scan_tcp_tilt_offsets: [0.0, 0.30, 0.60]
+    # At every safe MoveIt scan posture, widen the azimuth coverage
+    # by rotating only joint1.  The task sends a full six-joint smooth target
+    # to the guarded PiPER SDK bridge, holding measured joint2-joint6 values;
+    # it never competes for /joint_commands and never bypasses feedback,
+    # physical-limit, or sampled collision gates.  The first zero offset
+    # always samples the current view before either side sweep.
+    platform_direct_joint1_scan_offsets: [0.0, -0.45, 0.45]
+    platform_direct_joint1_max_velocity: 0.12
+    platform_direct_joint1_max_acceleration: 0.12
+    platform_direct_joint1_collision_sample_step: 0.04
+    platform_direct_joint1_goal_tolerance: 0.03
+    platform_scan_max_total_joint_motion: 2.50
+    platform_scan_joint6_target: 1.57079632679
+    platform_scan_joint6_target_tolerance: 0.15
+    # After a stable platform lock, keep the bag body upright, search several
+    # base-yaw orientations, move first to a point 80 mm closer to the base,
+    # then advance horizontally to the release pose.  This replaces the old
+    # fixed-yaw, 100 mm vertical pre-place target that had no 6-D IK solution.
+    platform_place_side_approach_distance: 0.08
+    # Use 7.5-degree yaw spacing so a small grasp-relative wrist change does
+    # not remove the only reachable 15-degree candidate.  At each yaw, try
+    # the calibrated edge-biased body centre first, then move halfway and
+    # fully inward toward the platform centre.  These are alternate landing
+    # points, not relaxed checks: every one retains the full footprint,
+    # collision, joint-margin, and loaded-trajectory gates.
+    platform_place_yaw_candidate_count: 48
+    platform_place_offset_fallback_scales: [1.0, 0.5, 0.0]
+    # Keep placement IK budget independent from dynamic-carry IK.  The
+    # supported static search can afford 0.50 s per chained pose while the
+    # carry target retains its existing 0.25 s response budget.
+    platform_place_ik_timeout: 0.50
+    # The 0.045 loaded-place profile succeeded at a changed bag position.
+    # Increase it a further 20% while retaining all complete-path checks.
+    # This applies only after the platform has been locked: pre-place,
+    # forward side advance, model descent, and physical descent.
+    platform_place_velocity_scaling_factor: 0.054
+    platform_place_acceleration_scaling_factor: 0.00972
+    # Enter above the platform first, then perform a separate complete
+    # platform-normal descent.  This avoids dragging the rigid paper box
+    # sideways across the top while establishing support.
+    platform_support_approach_height: 0.020
+    platform_support_descent_steps: 4
+    # The 18 mm physical-height correction left the rigid bag immediately
+    # above, but still not touching, the platform.  After the virtual bag is
+    # detached (while the real effort hold remains latched), lower a total of
+    # 23 mm in eight guarded increments (~2.9 mm each).  Robot/camera links
+    # and the measured platform remain collision checked throughout.
+    platform_physical_support_extra_descent: 0.023
+    platform_physical_support_extra_descent_steps: 8
+    platform_physical_support_settle_seconds: 1.0
+    # The pickup surface is deliberately conservative and overlaps the
+    # measured delivery pedestal in the planning scene.  Remove only that
+    # surface after the loaded arm has returned from platform scanning; the
+    # Go2, mount, and perceived delivery platform remain collision checked.
+    # Reinsert it after the gripper has extracted from the handle.
+    platform_remove_pickup_collision_for_support: true
+    # At the release pose, tcp_link local Z follows the finger length.  Aim
+    # 0.07 rad below the platform tangent, but retain the original 0.05 rad
+    # as the independent full-trajectory safety minimum.  The resulting
+    # 0.02 rad margin absorbs normal endpoint tracking/IK discretization
+    # error without weakening the physical anti-hook requirement.
+    platform_release_fingertip_downward_angle: 0.07
+    platform_release_minimum_fingertip_downward_angle: 0.05
+    # Allow the now-supported rigid bag to settle before axial extraction.
+    platform_post_release_settle_seconds: 1.0
+    # The 0.0675 post-release extraction profile also succeeded.  Increase it
+    # a further 20% while retaining all five complete Cartesian segments and
+    # the full-path requirement.
+    platform_extract_velocity_scaling_factor: 0.081
+    platform_extract_acceleration_scaling_factor: 0.0243
+    # joint7 is a half-opening.  At 11 mm the physical gap is about 22 mm:
+    # enough to clear the 12 mm handle tube, while the two 26.5 mm fingers
+    # still span only about 75 mm and can pass through the 86 mm handle inner
+    # width.  Open to the normal 20 mm half-width only after extraction.
+    platform_release_extract_half_width: 0.011
+    # The platform scan legitimately reaches 0.60 rad of gripper tilt.  The
+    # loaded route may monotonically remove that tilt on its way to an upright
+    # bag, so its complete-path bound must include the observed start state.
+    platform_place_max_vertical_tilt: 0.65
+    # A 200 x 100 mm rigid box rotated on the 255 x 230 mm top has about
+    # 8.6 mm clearance on its tight axis.  Keep a measured 5 mm minimum and
+    # clamp the configured centre offset per yaw candidate.
+    platform_edge_margin: 0.005
+    # Platform-frame bag-bottom target.  Local +X points inward from the
+    # marker side and local +Y points toward the viewed left edge.  This
+    # places the bag centre 120 mm behind the front edge and 70 mm from the
+    # left edge: 20 mm front/left margin and about 35 mm rear margin.
+    platform_place_offset_x: -0.0075
+    platform_place_offset_y: 0.045
+    # Measured rectangular delivery pedestal: top=255 x 230 mm,
+    # height=390 mm.  Local +X/+Y/+Z are defined by
+    # aruco_platform_pose.marker_to_top_quaternion.
+    perceived_platform_size_x: 0.255
+    perceived_platform_size_y: 0.230
+    perceived_platform_size_z: 0.390
+    # Keep the 0.75 rad joint6 bound for platform scanning and placement.
+    # Dynamic grasp-to-carry motion has a separate bound below because its
+    # endpoint, velocity, acceleration and total motion are independently
+    # checked and it may start from a substantially different bag yaw.
     max_carry_wrist_rotation: 0.75
     carry_velocity_scaling_factor: 0.03
     carry_acceleration_scaling_factor: 0.003
-    # Preplan and score exact-vertical IK candidates around the compact taught
-    # TCP region before closure. The taught joints are only an IK/reference
-    # posture; the selected six-joint target changes with each grasp pose.
+    # First preplan directly to the compact taught posture: it has
+    # joint6=+1.5697 rad and TCP y about 3 mm, so the loaded endpoint is close
+    # to the base XOZ plane. If that full path fails, try small local-X wrist
+    # tilts at the same TCP. Carry verticality is intentionally not required.
     preset_carry_after_grasp: true
     dynamic_carry_target_selection: true
     carry_pose_joints:
       [0.014897176, 0.300909000, -0.670181036,
        0.000000000, 0.200658332, 1.569715784]
-    dynamic_carry_yaw_search_range: 0.80
-    dynamic_carry_yaw_search_step: 0.20
+    dynamic_carry_orientation_tilt_range: 0.60
+    dynamic_carry_orientation_tilt_step: 0.15
+    dynamic_carry_joint6_target: 1.57079632679
+    dynamic_carry_joint6_target_tolerance: 0.15
+    dynamic_carry_max_abs_tcp_y: 0.04
     dynamic_carry_ik_timeout: 0.25
     dynamic_carry_min_joint_limit_margin: 0.10
-    dynamic_carry_max_total_joint_motion: 5.0
+    # The current changed bag yaw produced one otherwise valid slow candidate
+    # at total motion 5.154 rad and joint6 delta 0.905 rad.  Admit it with
+    # narrow margins; retain the verified 0.10 rad/s and 0.65 rad/s^2 dynamic
+    # limits, +pi/2 endpoint, joint-limit margin, compact TCP envelope and
+    # complete collision-checked path.  This does not relax platform motion.
+    dynamic_carry_max_total_joint_motion: 5.25
+    dynamic_carry_max_joint6_delta: 0.95
     dynamic_carry_max_joint6_velocity: 0.10
     dynamic_carry_max_joint6_acceleration: 0.65
     # Compact, low-variance payload envelope for Go2 walking. With the current
@@ -259,9 +388,8 @@ pick_takeaway_bag:
     dynamic_carry_min_tcp_z: 0.40
     dynamic_carry_max_tcp_z: 0.46
     dynamic_carry_settle_seconds: 1.0
-    # Keep the gripper opening axis vertical while allowing a smooth rotation
-    # about that vertical axis toward the taught carry pose. Joint-6 motion is
-    # still independently limited by max_carry_wrist_rotation.
+    # Retained for the non-dynamic taught-preset and final placement paths.
+    # Dynamic carry and platform search use the +pi/2/XOZ policy above.
     preset_carry_max_orientation_deviation: 0.30
     preset_carry_allow_vertical_axis_rotation: true
     preset_carry_max_vertical_tilt: 0.30
@@ -277,14 +405,16 @@ pick_takeaway_bag:
       [1.190294, 1.883355, -1.279222, -0.000014, -0.437725, 1.570815]
     preset_place_release_joints:
       [1.190296, 2.424946, -1.150109, -0.000004, -1.108429, 1.570804]
-    # Withdraw horizontally from the released bag before safe-park homing.
-    place_retreat_distance: 0.03
-    place_retreat_steps: 3
+    # Withdraw along -TCP local Z (opposite the finger insertion axis) before
+    # safe-park homing, then restore the normal open width.
+    place_retreat_distance: 0.05
+    place_retreat_steps: 5
 
     # joint7 is the MoveIt half-stroke; gripper_val_mutiple=2 in the driver.
-    # Release is deliberately the exact same opening as pregrasp.  The node
-    # rejects unequal values and commands the pregrasp value directly, so a
-    # stale release override cannot first drive the fingers toward max travel.
+    # This remains the normal pregrasp and post-extraction opening. Platform
+    # delivery first uses platform_release_extract_half_width above, then
+    # returns monotonically to this target after the fingers clear the handle;
+    # neither trajectory is allowed to overshoot toward maximum travel.
     gripper_pregrasp_open: 0.020
     gripper_release_open: 0.020
     gripper_open_velocity_scale: 0.03

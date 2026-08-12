@@ -10,10 +10,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
 find_package(gazebo REQUIRED)
 find_package(gazebo_ros REQUIRED)
 
+find_package(control_msgs REQUIRED)
 find_package(controller_manager_msgs REQUIRED)
+find_package(trajectory_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
@@ -65,7 +68,10 @@ ament_target_dependencies(
 ament_target_dependencies(
   pick_by_xyz
   rclcpp
+  rclcpp_action
+  control_msgs
   controller_manager_msgs
+  trajectory_msgs
   std_msgs
   geometry_msgs
   std_srvs
@@ -141,6 +147,7 @@ install(
     scripts/reset_takeaway_bag.sh
     scripts/aruco_bag_pose_node.py
     scripts/aruco_handle_pose_node.py
+    scripts/aruco_platform_pose_node.py
     scripts/takeaway_pick_input_node.py
     scripts/go2w_takeaway_gateway.py
     scripts/sim_aruco_marker_spawner.py

@@ -30,6 +30,56 @@ aruco_handle_pose:
     tf_timeout_seconds: 0.15
     coordinate_log_period_seconds: 1.0
 
+aruco_platform_pose:
+  ros__parameters:
+    # This detector is inactive during bag pickup.  The pick task activates
+    # it only after the dynamic carry pose has settled, then clears the
+    # filter after every arm scan motion.
+    input_pose_topic: /aruco_single/pose
+    image_topic: /d435/camera/color/image_raw
+    platform_pose_raw_topic: /takeaway_platform/top_center_pose_base_raw
+    platform_pose_topic: /takeaway_platform/top_center_pose_base
+    status_topic: /takeaway_platform/status
+    target_frame: base_link
+    tcp_frame: tcp_link
+    marker_id: 582
+
+    # Measured placement calibration.  The marker is on the 230 x 390 mm
+    # side, about 65 mm below the top and 53 mm from one lateral edge, with
+    # the same printed orientation as the bag marker.  Facing the marker,
+    # the 53 mm distance is measured from the left edge.  In the established
+    # real-marker axes: +X is right, +Y is up, and -Z enters the platform.
+    # The top frame uses +X inward, +Y toward the viewed left edge, and +Z up.
+    marker_to_top_configured: true
+    marker_to_top_xyz: [0.062, 0.065, -0.1275]
+    marker_to_top_quaternion: [-0.5, 0.5, 0.5, 0.5]
+
+    # The image-side duplicate gate is mandatory while the bag and platform
+    # temporarily share marker ID 582.  A target close to tcp_link is treated
+    # as the marker attached to the carried bag, never as the platform.
+    minimum_marker_distance_to_tcp: 0.25
+    marker_count_max_age_seconds: 0.40
+    # The platform node only needs this independent image pass to prove that
+    # exactly one marker 582 is visible.  Running it at 10 Hz, only while the
+    # platform scan is active, avoids starving the latest-pose callback.
+    image_check_period_seconds: 0.10
+    stable_sample_count: 12
+    max_position_std_m: 0.008
+    max_yaw_std_rad: 0.10
+    max_translation_jump_m: 0.06
+    max_rotation_jump_rad: 0.30
+    max_pose_age_seconds: 0.50
+    tf_timeout_seconds: 0.15
+    # The side-marker solve currently reports about 0.23 rad raw tilt even
+    # though the cuboid is upright.  Reject anything above 0.30 rad, then
+    # level the known pedestal top to base_link +Z and recompute the measured
+    # marker offset using that level frame instead of propagating pose tilt
+    # into a roughly 35 mm top-centre position error.
+    maximum_platform_tilt_rad: 0.30
+    level_platform_from_upright_side_marker: true
+    workspace_min: [-0.55, -0.55, -0.35]
+    workspace_max: [0.90, 0.55, 0.75]
+
 piper_takeaway_real_demo:
   ros__parameters:
     perception_status_topic: /takeaway_perception/handle_status

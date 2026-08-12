@@ -10,6 +10,15 @@ __pycache__/
 
 *.bag
 *.db3
+*.db3.zstd
+*.mp4
+*.mov
+*.webm
+
+# Real trials are local evidence archives. Commit only deliberately selected
+# small Markdown summaries, never generated ROS logs or compressed bags.
+experiment_results/**/ros_logs/
+experiment_results/**/rosbag/
 
 # Third-party ROS sources are restored with piper_pick_dependencies.repos.
 # Keep their independent Git metadata out of this repository.
