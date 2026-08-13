@@ -9,8 +9,12 @@
 建议命名：
 
 ```text
-real_pick_place_poster.jpg
+real_takeaway_pick_place_poster.jpg
+gazebo_takeaway_pick_place_poster.jpg
 real_pick_place_short_preview.gif
 ```
+
+当前前两张 JPEG 分别对应 GitHub Release `real-takeaway-showcase-v1` 中的真机和 Gazebo
+展示视频。替换视频时请同步替换相应封面，并检查 README 中的 Release 文件名。
 
 提交前确认封面不包含人员隐私、终端密钥或不应公开的实验环境信息。

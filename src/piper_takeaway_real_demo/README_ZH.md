@@ -1131,6 +1131,17 @@ find experiment_results -type f -size +20M -printf '%s %p\n' | sort -n
 
 ### 13.2 README 添加视频的推荐方法：封面图 + Release 资产
 
+当前项目已经按此方式发布两段展示：
+
+| 展示 | 时长 | Release 资产 |
+|---|---:|---|
+| 真机完整搜寻、抓取、携带与平台交付 | 3:09 | [播放/下载 H.264 MP4](https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_real_takeaway_pick_place.mp4) |
+| Gazebo + D435 仿真抓取 | 1:17 | [播放/下载 H.264 MP4](https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_gazebo_takeaway_pick_place.mp4) |
+
+仓库首页使用 `docs/media/real_takeaway_pick_place_poster.jpg` 和
+`docs/media/gazebo_takeaway_pick_place_poster.jpg` 作为可点击封面。两段发布版均移除音频；
+仿真源视频还从 H.264 High 4:4:4 转为更通用的 H.264 High 4:2:0。
+
 不要把普通 MP4 直接提交进 Git 历史。推荐流程：
 
 1. 剪掉等待时间、人员正脸、屏幕密钥、二维码以外的隐私信息和无关音频；

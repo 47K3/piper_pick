@@ -12,12 +12,39 @@
 主动搜寻外卖袋、直达提手抓取、动态稳定携带、旋转 joint1 搜寻交付平台、平台承重放置、
 单调释放、退出和安全归位。
 
+### 演示视频
+
+点击封面播放或下载完整视频。视频作为 GitHub Release 资产保存，不进入普通 Git 历史。
+
+<table>
+  <tr>
+    <th width="50%">真机完整搜寻、抓取、携带与平台交付</th>
+    <th width="50%">Gazebo + D435 仿真抓取</th>
+  </tr>
+  <tr>
+    <td>
+      <a href="https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_real_takeaway_pick_place.mp4">
+        <img src="docs/media/real_takeaway_pick_place_poster.jpg" alt="真机完整实验视频" width="100%">
+      </a>
+    </td>
+    <td>
+      <a href="https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_gazebo_takeaway_pick_place.mp4">
+        <img src="docs/media/gazebo_takeaway_pick_place_poster.jpg" alt="Gazebo 仿真实验视频" width="100%">
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_real_takeaway_pick_place.mp4">▶ 播放/下载真机视频（3:09）</a></td>
+    <td align="center"><a href="https://github.com/47K3/piper_pick/releases/download/real-takeaway-showcase-v1/piper_gazebo_takeaway_pick_place.mp4">▶ 播放/下载仿真视频（1:17）</a></td>
+  </tr>
+</table>
+
 真机操作不要直接照用下方旧版仿真步骤。完整更新清单、硬件与坐标链路、当前参数、逐终端
 实验步骤、安全中止方法和常见问题，统一见
 [真机搜寻抓取携带与平台交付手册](src/piper_takeaway_real_demo/README_ZH.md)。
 
-实验视频不直接提交到 Git 历史。建议把 H.264 MP4 上传到 GitHub Release，只把一张小型
-封面图放入 `docs/media/`，再让 README 的封面链接到 Release 视频；完整命令和 Markdown
+实验视频不直接提交到 Git 历史。当前 H.264 MP4 位于 GitHub Release，仓库只保存小型
+封面图；后续添加或替换视频的完整命令和 Markdown
 模板见[真机手册第 13 节](src/piper_takeaway_real_demo/README_ZH.md#13-数据readme-视频和发布建议)。
 
 ### 当前真机能力摘要
