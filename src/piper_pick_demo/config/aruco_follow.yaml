@@ -1,0 +1,64 @@
+aruco_visual_follower:
+  ros__parameters:
+    pose_topic: /aruco_single/pose
+    command_topic: /servo_node/delta_twist_cmds
+    debug_twist_topic: /aruco_follower/debug_twist
+    camera_frame: camera_color_optical_frame
+    command_frame: tcp_link
+    desired_distance: 0.30
+    proportional_gain: 0.50
+    deadband: 0.012
+    max_linear_speed: 0.01
+    ema_alpha: 0.20
+    marker_timeout: 0.20
+    minimum_marker_range: 0.15
+    maximum_marker_range: 0.60
+    maximum_marker_jump: 0.03
+    stable_position_delta: 0.010
+    stable_frames_before_move: 15
+    control_rate_hz: 30.0
+
+piper_servo_safety_bridge:
+  ros__parameters:
+    trajectory_topic: /piper_servo/joint_trajectory
+    feedback_topic: /joint_states_feedback
+    arm_status_topic: /arm_status
+    command_topic: /joint_commands
+    debug_command_topic: /piper_servo/validated_joint_commands
+    dry_run: true
+    feedback_timeout: 0.25
+    command_timeout: 0.15
+    maximum_command_step: 0.003
+    maximum_tracking_error: 0.05
+    joint_limit_noise_margin: 0.01
+    speed_percent: 1.0
+    gripper_val_mutiple: 2
+    default_gripper_effort: 1.0
+    watchdog_rate_hz: 50.0
+
+piper_camera_collision_model:
+  ros__parameters:
+    parent_link: link6
+    # 2026-08-04 calibrated link6 -> camera_link transform.
+    camera_x: -0.095132495458
+    camera_y: 0.012920259279
+    camera_z: 0.054793960284
+    camera_qx: -0.005204711301
+    camera_qy: -0.546972678233
+    camera_qz: 0.027921389254
+    camera_qw: 0.836668510384
+    # Padded D435 body approximation (nominal body is about 90x25x25 mm).
+    camera_size_x: 0.040
+    camera_size_y: 0.100
+    camera_size_z: 0.040
+    # Keep disabled until the table dimensions and base-relative height are
+    # measured. Four slabs leave a square cutout around the robot base.
+    add_table: false
+    table_center_x: 0.10
+    table_center_y: -0.05
+    table_size_x: 1.20
+    table_size_y: 1.10
+    table_surface_z: 0.24
+    table_thickness: 0.05
+    base_cutout_half_size: 0.16
+    collision_surface_gap: 0.005

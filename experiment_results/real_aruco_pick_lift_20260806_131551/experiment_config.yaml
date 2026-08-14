@@ -1,0 +1,104 @@
+experiment:
+  id: real_aruco_pick_lift_20260806_131551
+  date: '2026-08-06'
+  timezone: Asia/Shanghai
+  platform: physical_piper_eye_in_hand_d435
+  result: success_with_verified_lift_pitch_compensation
+  single_process_rerun_after_patch: false
+
+hardware:
+  robot: AgileX PiPER
+  camera: Intel RealSense D435
+  camera_serial: '242622071775'
+  camera_firmware: 5.17.3.10
+  camera_usb: '3.2'
+  marker_dictionary: aruco_ros_default
+  marker_id: 582
+  marker_black_size_m: 0.05
+
+frames:
+  planning_frame: base_link
+  end_effector_link: tcp_link
+  camera_optical_frame: camera_color_optical_frame
+  handeye_parent: link6
+  handeye_child: camera_link
+  link6_to_camera_link:
+    translation_xyz_m: [-0.095132, 0.012920, 0.054794]
+    quaternion_xyzw: [-0.005205, -0.546973, 0.027921, 0.836669]
+  marker_to_handle:
+    translation_xyz_m: [0.0, 0.105, -0.0505]
+    quaternion_xyzw: [0.7071067812, 0.0, 0.0, 0.7071067812]
+
+camera_stream:
+  namespace: d435
+  color_topic: /d435/camera/color/image_raw
+  color_profile: '640,480,6'
+  depth_enabled: false
+
+perception:
+  target_semantics: handle_center
+  stable_sample_count: 15
+  ready_sample_count: 5
+  measured_handle_base_xyz_m: [0.5892, -0.0224, 0.3263]
+  measured_handle_yaw_rad: -1.5570
+  accepted_target_age_s: 0.198
+
+bag_model:
+  length_m: 0.20
+  depth_m: 0.10
+  height_m: 0.10
+  handle_outer_width_m: 0.11
+  handle_diameter_m: 0.012
+  handle_mount_overlap_m: 0.001
+  marker_center_to_handle_apex_m: 0.105
+
+motion:
+  start_from_current_state: true
+  return_to_zero_before_pick: false
+  use_sim_joint_limits_for_moveit: true
+  enforce_physical_joint_constraints: true
+  physical_joint_limit_inset_rad: 0.0005
+  grasp_pitch_rad: 2.10
+  lift_pitch_offset_rad: -0.10
+  lift_pitch_rad: 2.00
+  wrist_roll_rad: 1.57079632679
+  reference_bag_yaw_rad: -1.57079632679
+  approach_distance_m: 0.02
+  grasp_insertion_depth_m: 0.025
+  lift_height_m: 0.05
+  hold_seconds: 10.0
+  arm_velocity_scale: 0.03
+  arm_acceleration_scale: 0.005
+  lift_velocity_scale: 0.02
+  lift_acceleration_scale: 0.002
+  gripper_model_open_m: 0.020
+  gripper_total_open_approx_m: 0.040
+  gripper_force_n_per_finger: 1.0
+
+verified_states:
+  approach_ik_rad: [-0.060, 2.088, -2.243, 0.092, 0.775, 1.468]
+  grasp_feedback_rad: [-0.057722, 2.177918, -2.346183, 0.085877, 0.800959, 1.474001]
+  lifted_ik_rad: [-0.059264, 2.207257, -2.545015, 0.087930, 0.857094, 1.482701]
+  lifted_feedback_rad: [-0.057722, 2.205515, -2.545045, 0.087482, 0.856692, 1.481711]
+  lifted_feedback_after_hold_rad: [-0.057722, 2.205515, -2.545045, 0.087482, 0.856692, 1.481711]
+  final_home_feedback_rad: [0.0, 0.001413, -0.001605, 0.0, 0.0, 0.0]
+  final_gripper_feedback_m: 0.01974
+
+software:
+  ros_distribution: humble
+  git_branch: agent/d435-aruco-handle-pick
+  base_commit: f31fa95
+  working_tree_contains_experiment_changes: true
+  task_package: piper_takeaway_real_demo
+  task_launch: takeaway_vision_pick_hold.launch.py
+  task_source: src/piper_pick_demo/src/pick_by_xyz.cpp
+  task_config: src/piper_pick_demo/config/takeaway_bag_pick_real.yaml
+  perception_config: src/piper_takeaway_real_demo/config/takeaway_real_demo.yaml
+  launch_config: src/piper_takeaway_real_demo/launch/takeaway_vision_pick_hold.launch.py
+
+final_state:
+  arm_home_verified: true
+  gripper_open_verified: true
+  trajectory_bridge_execution_enabled: false
+  trajectory_bridge_detail: Operator locked trajectory execution.
+  camera_and_perception_left_running: true

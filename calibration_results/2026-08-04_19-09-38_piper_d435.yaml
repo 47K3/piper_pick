@@ -1,0 +1,40 @@
+# PiPER eye-in-hand calibration for the currently mounted D435.
+# Generated from 15 stationary samples on 2026-08-04.
+mode: eye_in_hand
+marker:
+  dictionary: original_aruco
+  id: 582
+  size_m: 0.05
+
+# Direct OpenCV calibrateHandEye result. This maps
+# camera_color_optical_frame coordinates into link6 coordinates.
+link6_to_camera_color_optical_frame:
+  translation_xyz_m: [-0.096220301357, 0.027779110886, 0.054237056967]
+  quaternion_xyzw: [-0.153567574585, 0.137406498709, -0.683443658914, 0.700315085685]
+
+# Exact transform reported by the RealSense ROS driver during calibration.
+camera_link_to_camera_color_optical_frame:
+  translation_xyz_m: [-0.000165931924, 0.014901369810, 0.000447859842]
+  quaternion_xyzw: [0.494828644232, -0.505861855578, 0.506657129427, -0.492490557391]
+
+# Use these values as the piper_real_system.launch.py camera_* arguments.
+link6_to_camera_link:
+  translation_xyz_m: [-0.095132495458, 0.012920259279, 0.054793960284]
+  quaternion_xyzw: [-0.005204711301, -0.546972678233, 0.027921389254, 0.836668510384]
+
+validation:
+  fixed_marker_mean_base_xyz_m: [0.530640, -0.015795, 0.242559]
+  translation_norm_error_mean_mm: 7.92
+  translation_norm_error_max_mm: 11.65
+  rotation_error_mean_deg: 1.85
+  rotation_error_max_deg: 3.90
+  note: >-
+    Suitable for recognition and conservative plan-only validation. Keep at
+    least 30 mm clearance for an initial physical test and do not assume
+    millimetre-level grasp accuracy without further refinement.
+
+# Example launch overrides:
+# camera_x:=-0.095132495458 camera_y:=0.012920259279
+# camera_z:=0.054793960284 camera_qx:=-0.005204711301
+# camera_qy:=-0.546972678233 camera_qz:=0.027921389254
+# camera_qw:=0.836668510384

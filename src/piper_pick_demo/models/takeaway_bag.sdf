@@ -1,0 +1,184 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="takeaway_bag">
+    <static>false</static>
+    <allow_auto_disable>false</allow_auto_disable>
+
+    <!--
+      Dimensions: 0.25 x 0.15 x 0.10 m (length x depth x height).
+      The nine overlapping cylinders approximate an 0.11 m wide arch handle.
+      The model origin is at the centre of the bag's bottom face, so spawn z=0
+      places the bag on a ground plane at z=0. The task launch rotates this
+      model pi/2 around world Z so the handle spans world Y.
+    -->
+    <link name="bag_link">
+      <self_collide>false</self_collide>
+      <velocity_decay>
+        <linear>0.02</linear>
+        <angular>0.02</angular>
+      </velocity_decay>
+
+      <inertial>
+        <!-- Keep the centre of mass at the geometric centre of the bag body. -->
+        <pose>0 0 0.050 0 0 0</pose>
+        <mass>0.300</mass>
+        <!-- Box approximation for the complete 300 g bag and handle. -->
+        <inertia>
+          <ixx>0.0008125</ixx>
+          <iyy>0.0018125</iyy>
+          <izz>0.0021250</izz>
+          <ixy>0.0</ixy>
+          <ixz>0.0</ixz>
+          <iyz>0.0</iyz>
+        </inertia>
+      </inertial>
+
+      <visual name="bag_visual">
+        <pose>0 0 0.050 0 0 0</pose>
+        <geometry>
+          <box><size>0.250 0.150 0.100</size></box>
+        </geometry>
+        <material>
+          <ambient>0.92 0.55 0.12 1</ambient>
+          <diffuse>0.92 0.55 0.12 1</diffuse>
+          <specular>0.08 0.08 0.08 1</specular>
+        </material>
+      </visual>
+
+      <collision name="bag_collision">
+        <!--
+          A takeaway bag is compliant rather than a rigid box. Keep the full
+          25 x 15 x 10 cm visual and inertia, but use an inset 21 x 11 x 7 cm
+          collision core. The upper 3 cm can yield around the gripper rails
+          while the lower core still supports the bag on the ground.
+        -->
+        <pose>0 0 0.035 0 0 0</pose>
+        <geometry>
+          <box><size>0.210 0.110 0.070</size></box>
+        </geometry>
+        <surface>
+          <friction>
+            <ode><mu>0.8</mu><mu2>0.8</mu2></ode>
+          </friction>
+          <bounce><restitution_coefficient>0.05</restitution_coefficient></bounce>
+          <contact>
+            <ode><kp>1000000</kp><kd>1</kd><max_vel>0.05</max_vel></ode>
+          </contact>
+        </surface>
+      </collision>
+
+      <!-- Arc segment 1 (right mount to left mount). -->
+      <visual name="handle_visual_1">
+        <pose>0.053342 0 0.114406 0 -0.174533 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_1">
+        <pose>0.053342 0 0.114406 0 -0.174533 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_2">
+        <pose>0.046908 0 0.132082 0 -0.523599 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_2">
+        <pose>0.046908 0 0.132082 0 -0.523599 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_3">
+        <pose>0.034816 0 0.146492 0 -0.872665 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_3">
+        <pose>0.034816 0 0.146492 0 -0.872665 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_4">
+        <pose>0.018525 0 0.155898 0 -1.221730 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_4">
+        <pose>0.018525 0 0.155898 0 -1.221730 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <!--
+        The centre segment is the intended grasp surface. A circular rod acts
+        like a low-resistance revolute joint inside parallel jaws, allowing the
+        suspended bag to roll about the handle axis. Model the reinforced grip
+        portion as a flat strap so the upper/lower faces create an anti-rotation
+        contact patch while the remaining eight cylinders preserve the arch.
+      -->
+      <visual name="handle_visual_5">
+        <pose>0 0 0.159164 0 0 0</pose>
+        <geometry><box><size>0.019101 0.018 0.008</size></box></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_5">
+        <pose>0 0 0.159164 0 0 0</pose>
+        <geometry><box><size>0.019101 0.018 0.008</size></box></geometry>
+        <max_contacts>20</max_contacts>
+        <surface>
+          <friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction>
+          <contact>
+            <ode><kp>1000000</kp><kd>100</kd><max_vel>0.01</max_vel><min_depth>0.001</min_depth></ode>
+          </contact>
+        </surface>
+      </collision>
+
+      <visual name="handle_visual_6">
+        <pose>-0.018525 0 0.155898 0 -1.919862 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_6">
+        <pose>-0.018525 0 0.155898 0 -1.919862 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_7">
+        <pose>-0.034816 0 0.146492 0 -2.268928 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_7">
+        <pose>-0.034816 0 0.146492 0 -2.268928 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_8">
+        <pose>-0.046908 0 0.132082 0 -2.617994 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_8">
+        <pose>-0.046908 0 0.132082 0 -2.617994 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+
+      <visual name="handle_visual_9">
+        <pose>-0.053342 0 0.114406 0 -2.967060 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <material><ambient>0.15 0.08 0.03 1</ambient><diffuse>0.25 0.12 0.04 1</diffuse></material>
+      </visual>
+      <collision name="handle_collision_9">
+        <pose>-0.053342 0 0.114406 0 -2.967060 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.019101</length></cylinder></geometry>
+        <surface><friction><ode><mu>10.0</mu><mu2>10.0</mu2></ode></friction></surface>
+      </collision>
+    </link>
+  </model>
+</sdf>

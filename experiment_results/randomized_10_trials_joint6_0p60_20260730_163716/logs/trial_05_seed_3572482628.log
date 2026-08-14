@@ -1,0 +1,54 @@
+[INFO] [launch]: All log files can be found below /home/zyw/piper_pick_ws/experiment_results/randomized_10_trials_joint6_0p60_20260730_163716/ros_logs/trial_05_seed_3572482628/2026-07-30-16-48-09-538413-zyw-Lenovo-Legion-R7000P2021H-152614
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [launch.user]: Randomized takeaway-pick scene: seed=3572482628, base_link=(x=0.4789, y=0.0634, ground_z=0.1086, yaw=1.4660), bag_world_z=0.5486, platform_top_world_z=0.5486
+[INFO] [ros2-1]: process started with pid [152616]
+[ros2-1] waiting for service to become available...
+[ros2-1] requester: making request: gazebo_msgs.srv.DeleteEntity_Request(name='takeaway_pickup_platform')
+[ros2-1] 
+[ros2-1] response:
+[ros2-1] gazebo_msgs.srv.DeleteEntity_Response(success=True, status_message='Successfully deleted entity [takeaway_pickup_platform]')
+[ros2-1] 
+[INFO] [ros2-1]: process has finished cleanly [pid 152616]
+[INFO] [spawn_entity.py-2]: process started with pid [152644]
+[spawn_entity.py-2] [INFO] [1785401292.013085437] [spawn_entity]: Spawn Entity started
+[spawn_entity.py-2] [INFO] [1785401292.013462441] [spawn_entity]: Loading entity XML from file /tmp/piper_pick_platform_zjam6tg6.sdf
+[spawn_entity.py-2] [INFO] [1785401292.014032765] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[spawn_entity.py-2] [INFO] [1785401292.014336925] [spawn_entity]: Waiting for service /spawn_entity
+[spawn_entity.py-2] [INFO] [1785401292.018383673] [spawn_entity]: Calling service /spawn_entity
+[spawn_entity.py-2] [INFO] [1785401293.084131590] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_pickup_platform]
+[INFO] [spawn_entity.py-2]: process has finished cleanly [pid 152644]
+[INFO] [ros2-3]: process started with pid [152671]
+[ros2-3] requester: making request: gazebo_msgs.srv.DeleteEntity_Request(name='takeaway_bag')
+[ros2-3] 
+[ros2-3] response:
+[ros2-3] gazebo_msgs.srv.DeleteEntity_Response(success=True, status_message='Successfully deleted entity [takeaway_bag]')
+[ros2-3] 
+[INFO] [ros2-3]: process has finished cleanly [pid 152671]
+[INFO] [spawn_entity.py-4]: process started with pid [152699]
+[spawn_entity.py-4] [INFO] [1785401296.072041239] [spawn_entity]: Spawn Entity started
+[spawn_entity.py-4] [INFO] [1785401296.072449113] [spawn_entity]: Loading entity XML from file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/models/takeaway_bag_20x10x10.sdf
+[spawn_entity.py-4] [INFO] [1785401296.073425495] [spawn_entity]: Waiting for service /spawn_entity, timeout = 30
+[spawn_entity.py-4] [INFO] [1785401296.073835115] [spawn_entity]: Waiting for service /spawn_entity
+[spawn_entity.py-4] [INFO] [1785401296.077267398] [spawn_entity]: Calling service /spawn_entity
+[spawn_entity.py-4] [INFO] [1785401297.146712073] [spawn_entity]: Spawn status: SpawnEntity: Successfully spawned entity [takeaway_bag]
+[INFO] [spawn_entity.py-4]: process has finished cleanly [pid 152699]
+[INFO] [pick_by_xyz-5]: process started with pid [152729]
+[pick_by_xyz-5] [WARN] [1785401299.349526707] [rcl.logging_rosout]: Publisher already registered for provided node name. If this is due to multiple nodes with the same name then all logs for that logger name will go out over the existing publisher. As soon as any node with that name is destructed it will unregister the publisher, preventing any further logs for that name from being published on the rosout topic.
+[pick_by_xyz-5] [INFO] [1785401300.348144527] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0 seconds
+[pick_by_xyz-5] [INFO] [1785401300.348179797] [moveit_robot_model.robot_model]: Loading robot model 'piper'...
+[pick_by_xyz-5] [INFO] [1785401300.348192787] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[pick_by_xyz-5] [WARN] [1785401300.546408939] [moveit_ros.robot_model_loader]: No kinematics plugins defined. Fill and load kinematics.yaml!
+[pick_by_xyz-5] [INFO] [1785401300.559433935] [move_group_interface]: Ready to take commands for planning group arm.
+[pick_by_xyz-5] [INFO] [1785401300.565916401] [move_group_interface]: Ready to take commands for planning group gripper.
+[pick_by_xyz-5] [INFO] [1785401300.572520391] [pick_takeaway_bag]: Mounted-scene collision geometry added in base_link: Go2 body, adapter, pickup platform, and side drop platform.
+[pick_by_xyz-5] [INFO] [1785401301.072619142] [pick_takeaway_bag]: 0. Returning arm to named target 'zero' before pick
+[pick_by_xyz-5] [INFO] [1785401301.073520654] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[pick_by_xyz-5] [INFO] [1785401301.074804478] [move_group_interface]: MoveGroup action client/server ready
+[pick_by_xyz-5] [INFO] [1785401301.075323120] [move_group_interface]: Planning request accepted
+[pick_by_xyz-5] [INFO] [1785401301.094749566] [move_group_interface]: Planning request complete!
+[pick_by_xyz-5] [INFO] [1785401301.095223440] [move_group_interface]: time taken to generate plan: 0.0162922 seconds
+[pick_by_xyz-5] [INFO] [1785401301.095658202] [move_group_interface]: Execute request accepted
+[pick_by_xyz-5] [INFO] [1785401301.096007060] [move_group_interface]: Execute request aborted
+[pick_by_xyz-5] [ERROR] [1785401301.096558527] [move_group_interface]: MoveGroupInterface::execute() failed or timeout reached
+[pick_by_xyz-5] [ERROR] [1785401301.096648413] [pick_takeaway_bag]: Pre-pick homing failed; aborting this trial.
+[ERROR] [pick_by_xyz-5]: process has died [pid 152729, exit code 1, cmd '/home/zyw/piper_pick_ws/install/piper_pick_demo/lib/piper_pick_demo/pick_by_xyz --ros-args -r __node:=pick_takeaway_bag --params-file /home/zyw/piper_pick_ws/install/piper_pick_demo/share/piper_pick_demo/config/takeaway_bag_pick.yaml --params-file /tmp/launch_params_85568sjx'].

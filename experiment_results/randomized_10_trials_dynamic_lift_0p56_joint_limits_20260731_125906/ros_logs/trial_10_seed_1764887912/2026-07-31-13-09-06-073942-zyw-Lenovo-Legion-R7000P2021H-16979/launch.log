@@ -1,0 +1,13 @@
+1785474546.0748215 [INFO] [launch]: All log files can be found below /home/zyw/piper_pick_ws/experiment_results/randomized_10_trials_dynamic_lift_0p56_joint_limits_20260731_125906/ros_logs/trial_10_seed_1764887912/2026-07-31-13-09-06-073942-zyw-Lenovo-Legion-R7000P2021H-16979
+1785474546.0749502 [INFO] [launch]: Default logging verbosity is set to INFO
+1785474546.1172585 [INFO] [launch.user]: Randomized takeaway-pick scene: seed=1764887912, base_link=(x=0.5863, y=-0.0095, ground_z=-0.0693, yaw=1.6137), bag_world_z=0.3707, platform_top_world_z=0.3707, lift_target_bag_world_z=0.5600
+1785474546.1186821 [INFO] [ros2-1]: process started with pid [16981]
+1785474548.0742264 [INFO] [ros2-1]: process has finished cleanly [pid 16981]
+1785474548.3266046 [INFO] [spawn_entity.py-2]: process started with pid [17009]
+1785474549.8967533 [INFO] [spawn_entity.py-2]: process has finished cleanly [pid 17009]
+1785474550.1500993 [INFO] [ros2-3]: process started with pid [17037]
+1785474552.1111124 [INFO] [ros2-3]: process has finished cleanly [pid 17037]
+1785474552.3636703 [INFO] [spawn_entity.py-4]: process started with pid [17071]
+1785474553.3421576 [INFO] [spawn_entity.py-4]: process has finished cleanly [pid 17071]
+1785474555.3487303 [INFO] [pick_by_xyz-5]: process started with pid [17101]
+1785474600.6618721 [INFO] [pick_by_xyz-5]: process has finished cleanly [pid 17101]

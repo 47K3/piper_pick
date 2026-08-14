@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="takeaway_pickup_platform">
+    <static>true</static>
+
+    <!--
+      The model origin is on the floor. The top surface is at z=0.44 m,
+      matching the Go2 proxy's Piper mounting plate.
+    -->
+    <link name="platform_link">
+      <visual name="pedestal_visual">
+        <!-- Offset forward so the pedestal does not intersect the Go2 nose. -->
+        <pose>0.10 0 0.20 0 0 0</pose>
+        <geometry>
+          <box><size>0.30 0.32 0.40</size></box>
+        </geometry>
+        <material>
+          <ambient>0.20 0.22 0.25 1</ambient>
+          <diffuse>0.28 0.31 0.35 1</diffuse>
+          <specular>0.20 0.20 0.20 1</specular>
+        </material>
+      </visual>
+      <collision name="pedestal_collision">
+        <pose>0.10 0 0.20 0 0 0</pose>
+        <geometry>
+          <box><size>0.30 0.32 0.40</size></box>
+        </geometry>
+      </collision>
+
+      <visual name="top_visual">
+        <pose>0 0 0.42 0 0 0</pose>
+        <geometry>
+          <box><size>0.45 0.42 0.04</size></box>
+        </geometry>
+        <material>
+          <ambient>0.08 0.32 0.52 1</ambient>
+          <diffuse>0.10 0.46 0.72 1</diffuse>
+          <specular>0.30 0.30 0.30 1</specular>
+        </material>
+      </visual>
+      <collision name="top_collision">
+        <pose>0 0 0.42 0 0 0</pose>
+        <geometry>
+          <box><size>0.45 0.42 0.04</size></box>
+        </geometry>
+        <surface>
+          <friction>
+            <ode><mu>1.0</mu><mu2>1.0</mu2></ode>
+          </friction>
+          <contact>
+            <ode><kp>1000000</kp><kd>10</kd></ode>
+          </contact>
+        </surface>
+      </collision>
+    </link>
+  </model>
+</sdf>

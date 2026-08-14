@@ -24,8 +24,26 @@
         <joint name="joint5" value="0"/>
         <joint name="joint6" value="0"/>
     </group_state>
+    <!-- Low-energy parking state used before the operator-confirmed disable. -->
+    <group_state name="safe_park" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="0.10"/>
+        <joint name="joint3" value="-0.10"/>
+        <joint name="joint4" value="0"/>
+        <joint name="joint5" value="0.35"/>
+        <joint name="joint6" value="0"/>
+    </group_state>
+    <!-- Physical teach-mode pose recaptured on 2026-08-10 for takeaway-bag carry. -->
+    <group_state name="takeaway_bag_carry" group="arm">
+        <joint name="joint1" value="0.014897176"/>
+        <joint name="joint2" value="0.300909000"/>
+        <joint name="joint3" value="-0.670181036"/>
+        <joint name="joint4" value="0.000000000"/>
+        <joint name="joint5" value="0.200658332"/>
+        <joint name="joint6" value="1.569715784"/>
+    </group_state>
     <group_state name="open" group="gripper">
-        <joint name="joint7" value="0.035"/>
+        <joint name="joint7" value="0.04"/>
     </group_state>
     <group_state name="close" group="gripper">
         <joint name="joint7" value="0"/>
@@ -37,6 +55,15 @@
         <joint name="joint4" value="0"/>
         <joint name="joint5" value="1.22"/>
         <joint name="joint6" value="0"/>
+    </group_state>
+    <!-- Horizontal rear-to-front handle approach for the takeaway-bag task. -->
+    <group_state name="takeaway_bag_pregrasp" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="1.488584"/>
+        <joint name="joint3" value="-0.145730"/>
+        <joint name="joint4" value="0"/>
+        <joint name="joint5" value="-1.176445"/>
+        <joint name="joint6" value="1.570796"/>
     </group_state>
     <!--END EFFECTOR: Purpose: Represent information about an end effector.-->
     <end_effector name="gripper" parent_link="link6" group="gripper" parent_group="arm"/>

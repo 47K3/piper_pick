@@ -1,0 +1,147 @@
+pick_takeaway_bag:
+  ros__parameters:
+    use_sim_time: true
+    pregrasp_named_target: takeaway_bag_pregrasp
+    # The Go2 launch overrides this to true for repeatable trials.
+    return_to_zero_before_pick: false
+    zero_named_target: zero
+
+    # Model origin: centre of the bag's bottom face in base_link.
+    bag_x: 0.47
+    bag_y: 0.00
+    bag_ground_z: 0.00
+    bag_yaw: 1.57079632679
+
+    # The planner remains in Piper's base_link frame.  Mounting Piper 0.44 m
+    # above the Gazebo world transforms this box upward in the world without
+    # changing the arm-relative kinematics.
+    workspace_min_x: -0.55
+    workspace_min_y: -0.55
+    workspace_min_z: -0.10
+    workspace_max_x: 0.90
+    workspace_max_y: 0.55
+    workspace_max_z: 0.75
+
+    # Add conservative mounted-scene collision geometry to MoveIt. All poses
+    # below are relative to Piper base_link. The randomized launch overrides
+    # platform_z whenever the platform top is not at its fixed world Z=0.44 m.
+    add_mounted_scene_collision: true
+    go2_body_x: 0.00
+    go2_body_y: 0.00
+    go2_body_z: -0.12
+    go2_body_size_x: 0.3762
+    go2_body_size_y: 0.0935
+    go2_body_size_z: 0.114
+    mount_x: 0.00
+    mount_y: 0.00
+    # Leave a 3 mm numerical clearance below Piper's base collision mesh.
+    mount_z: -0.033
+    mount_radius: 0.055
+    mount_height: 0.060
+    platform_x: 0.60
+    platform_y: 0.00
+    platform_z: -0.02
+    platform_size_x: 0.45
+    platform_size_y: 0.42
+    platform_size_z: 0.04
+    # Fixed Go2-side receiving platform at world (0.20, 0.50, top=0.30).
+    drop_platform_x: 0.20
+    drop_platform_y: 0.50
+    drop_platform_z: -0.16
+    drop_platform_size_x: 0.45
+    drop_platform_size_y: 0.42
+    drop_platform_size_z: 0.04
+
+    bag_length: 0.25
+    bag_depth: 0.15
+    bag_height: 0.10
+    handle_outer_width: 0.11
+    handle_diameter: 0.012
+    handle_mount_overlap: 0.001
+
+    grasp_offset_x: 0.00
+    grasp_offset_y: 0.00
+    grasp_offset_z: 0.00
+    grasp_pitch: 1.65
+    wrist_roll: 1.57079632679
+    # Preserve the calibrated orientation at this bag yaw, then rotate the
+    # complete grasp frame by any randomized yaw delta.
+    reference_bag_yaw: 1.57079632679
+    approach_distance: 0.02
+    grasp_insertion_depth: 0.04
+    # Base-link fallback for direct node execution. The Go2 launch overrides
+    # this from lift_target_bag_ground_world_z=0.56 m; with its base at world
+    # Z=0.44 m, the bag bottom therefore always ends at base-link Z=0.12 m
+    # regardless of the randomized pickup-platform height.
+    lift_target_bag_ground_z: 0.12
+    # Retiming factors applied only to the post-grasp Cartesian lift.
+    lift_velocity_scaling_factor: 0.10
+    lift_acceleration_scaling_factor: 0.01
+    # At the far edge, a full vertical lift can terminate at the shoulder /
+    # elbow reach boundary. First clear the table vertically, then retract the
+    # TCP radially while completing the lift.
+    lift_clearance_before_retract: 0.05
+    lift_max_tcp_radius: 0.62
+    lift_retract_segments: 3
+
+    # The Go2 wrapper enables the complete pick-place-home cycle. Coordinates
+    # are relative to Piper base_link; the side-platform top is 0.14 m below it.
+    place_after_pick: false
+    return_to_zero_after_pick: false
+    # Place at the physical centre of the existing side platform. This target
+    # is reached with the joint5-shaped preset below because the original
+    # grasp quaternion has no collision-free IK at the platform centre.
+    place_x: 0.20
+    place_y: 0.50
+    place_ground_z: -0.14
+    # Raise the bag well above the Go2 body before moving sideways.
+    transport_min_bag_ground_z: 0.10
+    # Constant-orientation Cartesian transport and segmented descent settings.
+    place_descent_steps: 4
+    # joint5 reorientation makes a 2 cm centre release collision-free and
+    # reachable, minimizing the bag's free-fall drift.
+    place_release_clearance: 0.02
+    # Keep the fixed grasp for a short dwell after the faster joint5 motion so
+    # the bag does not inherit residual wrist velocity when detached.
+    pre_release_settle_seconds: 1.0
+    # Use joint5 to reorient the wrist while joint6 remains near pi/2. The
+    # Gazebo grasp lock prevents the thin handle from slipping during this
+    # otherwise unreachable centre-placement manoeuvre.
+    use_preset_place_joints: true
+    # Reject a carry plan before execution if joint6 leaves its grasp angle by
+    # more than about 46 degrees. The two experiment batches observed up to
+    # 0.708 rad, so 0.80 rad covers that result with a modest finite margin.
+    max_carry_wrist_rotation: 0.80
+    # Use lower speed only while the gripper is carrying the bag. In
+    # particular this softens joint1's initial turn toward the side platform.
+    carry_velocity_scaling_factor: 0.04
+    carry_acceleration_scaling_factor: 0.004
+    # Disable the extra joint5 lift arc. It pushed the gripper rails into the
+    # bag body after the vertical lift and disturbed the physical grasp.
+    post_lift_joint5_raise_angle: 0.0
+    preset_place_high_joints:
+      [1.190294, 1.883355, -1.279222, -0.000014, -0.437725, 1.570815]
+    preset_place_release_joints:
+      [1.190296, 2.424946, -1.150109, -0.000004, -1.108429, 1.570804]
+    # After opening at the destination, withdraw horizontally along the
+    # gripper's current local -Z axis before planning the final homing motion.
+    place_retreat_distance: 0.03
+    place_retreat_steps: 3
+
+    # Simulation retains its existing 70 mm opening at both stages.  The
+    # physical profile overrides these independently with 40/60 mm.
+    gripper_pregrasp_open: 0.035
+    gripper_release_open: 0.035
+    gripper_open_velocity_scale: 0.03
+    gripper_acceleration_scale: 0.01
+    gripper_force: 8.0
+    contact_wait_seconds: 2.0
+    hold_after_lift_seconds: 3.0
+    # Keep the physical lift/hold test, then use a Gazebo fixed joint only for
+    # transport. This mirrors gazebo_grasp_plugin and is released before the
+    # fingers open at the destination.
+    use_gazebo_grasp_lock: true
+
+    # Gazebo contacts provide the physical grasp. Enable only when MoveIt's
+    # attached collision geometry is also desired for downstream planning.
+    attach_moveit_object: false
