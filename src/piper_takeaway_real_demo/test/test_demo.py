@@ -123,6 +123,38 @@ def test_status_parser_rejects_non_objects():
     assert module.parse_status('not-json') == {}
 
 
+def test_startup_safe_park_gate_requires_verified_ready_status():
+    module = load_coordinator()
+    assert module.startup_safe_park_reason({}, False) == (
+        True,
+        'startup_safe_park_not_required',
+    )
+    assert module.startup_safe_park_reason({}, True) == (
+        False,
+        'waiting_for_startup_safe_park_status',
+    )
+    status = {
+        'interface_version': 'piper_startup_safe_park/v1',
+        'state': 'MOVING',
+        'bridge_armed': True,
+        'at_safe_park': False,
+    }
+    assert module.startup_safe_park_reason(status, True) == (
+        False,
+        'startup_safe_park_moving',
+    )
+    status.update(state='READY', at_safe_park=True)
+    assert module.startup_safe_park_reason(status, True) == (
+        True,
+        'startup_safe_park_ready',
+    )
+    status['bridge_armed'] = False
+    assert module.startup_safe_park_reason(status, True) == (
+        False,
+        'startup_safe_park_bridge_not_armed',
+    )
+
+
 def test_active_observation_starts_only_for_missing_marker_and_safe_bridge():
     module = load_coordinator()
     perception = {
@@ -189,7 +221,14 @@ def test_launch_is_standalone_and_uses_existing_moveit_task():
     assert "'max_planned_joint_speed': LaunchConfiguration(" in source
     assert "'arm_speed_percent': LaunchConfiguration(" in source
     assert "executable='active_observation'" in source
+    assert "executable='startup_safe_park'" in source
     assert "executable='piper_camera_collision_model'" in source
+    assert "package='rqt_image_view'" in source
+    assert "executable='rqt_image_view'" in source
+    assert "'show_camera_view',\n            default_value='true'" in source
+    assert "'startup_safe_park',\n            default_value='true'" in source
+    assert "'startup_safe_park_required': ParameterValue(" in source
+    assert 'TimerAction(period=6.0, actions=[startup_safe_park])' in source
     assert "'active_observation'," in source
     assert "parameters=[task_config, demo_config, {" in source
     assert (
@@ -254,11 +293,40 @@ def test_fast_launch_selects_profile_without_bypassing_guards():
     assert "'grasp_pitch', default_value='1.50'" in source
     assert "'lift_pitch_offset', default_value='0.0'" in source
     assert "'active_observation', default_value='true'" in source
+    assert "'show_camera_view', default_value='true'" in source
+    assert "'startup_safe_park', default_value='true'" in source
     assert (
         "'gripper_pregrasp_open', default_value='0.020'" in source
     )
     assert "'gripper_release_open', default_value='0.020'" in source
     assert 'set_execution_enabled' not in source
+
+
+def test_startup_safe_park_is_low_speed_and_gates_search():
+    picker_root = ROOT.parent / 'piper_pick_demo'
+    source = (
+        picker_root / 'src' / 'startup_safe_park.cpp'
+    ).read_text(encoding='utf-8')
+    cmake = (picker_root / 'CMakeLists.txt').read_text(encoding='utf-8')
+    config = yaml.safe_load(
+        (
+            picker_root / 'config' / 'takeaway_bag_pick_real.yaml'
+        ).read_text(encoding='utf-8')
+    )['piper_startup_safe_park']['ros__parameters']
+    coordinator = (
+        ROOT / 'piper_takeaway_real_demo' / 'coordinator.py'
+    ).read_text(encoding='utf-8')
+
+    assert 'piper_msgs::srv::Enable' in source
+    assert 'piper_startup_safe_park/v1' in source
+    assert 'getAttachedObjects' in source
+    assert 'setBridgeEnabled(false' in source
+    assert 'startup_safe_park' in cmake
+    assert config['safe_park_joints'] == [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
+    assert config['velocity_scaling_factor'] <= 0.03
+    assert config['acceleration_scaling_factor'] <= 0.005
+    assert 'startup_safe_park_reason' in coordinator
+    assert 'if not startup_ready:' in coordinator
 
 
 def test_local_config_keeps_calibration_and_global_config_owns_motion():
@@ -441,8 +509,9 @@ def test_active_observation_uses_moveit_and_guarded_joint_constraints():
     assert 'ERROR_CAMERA_INFO' not in source
     assert 'ERROR_PERCEPTION_RESET' in source
     assert 'arm_.stop()' in source
-    assert 'stable_target_published_after_safe_park' in source
-    assert 'return_confirmed_before_target_publication' in source
+    assert 'return_to_safe_park_on_found' in source
+    assert 'stable_target_published_from_search_pose' in source
+    assert 'current_search_pose_is_grasp_planning_start' in source
     assert 'returnToSafePark' in source
     assert 'publishBufferedTarget' in source
     assert 'insertion_depth_publisher_->publish' in source

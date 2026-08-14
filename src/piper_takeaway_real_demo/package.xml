@@ -18,6 +18,7 @@
   <exec_depend>piper_pick_demo</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>rqt_image_view</exec_depend>
   <exec_depend>ros2bag</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>

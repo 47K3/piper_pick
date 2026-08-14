@@ -158,6 +158,8 @@ public:
         node_->declare_parameter<double>(
             "physical_joint_limit_inset", 0.0005);
         node_->declare_parameter<double>("safe_park_tolerance", 0.08);
+        node_->declare_parameter<bool>(
+            "return_to_safe_park_on_found", false);
         node_->declare_parameter<int>("max_scan_cycles", 1);
         node_->declare_parameter<std::vector<double>>(
             "safe_park_joints",
@@ -189,6 +191,8 @@ public:
             "acceleration_scaling_factor");
         joint_limit_inset_ = nonnegative("physical_joint_limit_inset");
         safe_park_tolerance_ = positive("safe_park_tolerance");
+        return_to_safe_park_on_found_ = node_->get_parameter(
+            "return_to_safe_park_on_found").as_bool();
         planning_attempts_ = positiveInteger("planning_attempts");
         max_scan_cycles_ = positiveInteger("max_scan_cycles");
         camera_collision_object_id_ = stringParameter(
@@ -620,8 +624,8 @@ private:
             return false;
         }
         // The coordinates were measured while stationary and are expressed
-        // in base_link.  Refresh the publication time only after safe_park so
-        // the downstream freshness gate starts when grasp planning may begin.
+        // in base_link. Refresh the publication time when the completed
+        // observation pose is handed directly to grasp planning.
         target.header.stamp = node_->now();
         if (!waypoint_insertion_depths_.empty())
         {
@@ -781,7 +785,8 @@ private:
                 accept_stable_target_.store(false);
                 if (stable_at_waypoint)
                 {
-                    if (!returnToSafePark(index, cycle))
+                    if (return_to_safe_park_on_found_ &&
+                        !returnToSafePark(index, cycle))
                     {
                         finish(
                             "ERROR_RETURN_TO_SAFE_PARK",
@@ -790,12 +795,24 @@ private:
                             cycle);
                         return;
                     }
-                    publishStatus(
-                        "SAFE_PARK_READY",
-                        "return_confirmed_before_target_publication",
-                        true,
-                        index,
-                        cycle);
+                    if (return_to_safe_park_on_found_)
+                    {
+                        publishStatus(
+                            "SAFE_PARK_READY",
+                            "return_confirmed_before_target_publication",
+                            true,
+                            index,
+                            cycle);
+                    }
+                    else
+                    {
+                        publishStatus(
+                            "SEARCH_POSE_READY",
+                            "current_search_pose_is_grasp_planning_start",
+                            true,
+                            index,
+                            cycle);
+                    }
                     if (!publishBufferedTarget(static_cast<int>(index)))
                     {
                         finish(
@@ -807,7 +824,9 @@ private:
                     }
                     finish(
                         "FOUND",
-                        "stable_target_published_after_safe_park",
+                        return_to_safe_park_on_found_
+                            ? "stable_target_published_after_safe_park"
+                            : "stable_target_published_from_search_pose",
                         index,
                         cycle);
                     return;
@@ -879,6 +898,7 @@ private:
     double acceleration_scaling_factor_ = 0.01;
     double joint_limit_inset_ = 0.0005;
     double safe_park_tolerance_ = 0.08;
+    bool return_to_safe_park_on_found_ = false;
     int planning_attempts_ = 10;
     int max_scan_cycles_ = 1;
     std::string camera_collision_object_id_;

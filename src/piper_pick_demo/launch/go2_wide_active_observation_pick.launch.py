@@ -88,7 +88,7 @@ def generate_launch_description():
             LaunchConfiguration('random_seed'),
             ': bag x=0.45..0.64m, y=-0.10..0.10m, yaw=+/-10deg; ',
             'platform top=0.36..0.52m; active observation samples only while ',
-            'stationary and latches a stable target before returning safe_park.',
+            'stationary and plans the grasp from the completed search pose.',
         ]),
         camera_collision,
         observer,

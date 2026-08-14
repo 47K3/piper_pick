@@ -32,8 +32,10 @@ def generate_launch_description():
     arguments = [
         DeclareLaunchArgument('start_real_system', default_value='true'),
         DeclareLaunchArgument('start_realsense', default_value='true'),
+        DeclareLaunchArgument('show_camera_view', default_value='true'),
         DeclareLaunchArgument('start_motion_task', default_value='false'),
         DeclareLaunchArgument('active_observation', default_value='true'),
+        DeclareLaunchArgument('startup_safe_park', default_value='true'),
         DeclareLaunchArgument('confirmation', default_value=''),
         DeclareLaunchArgument('can_port', default_value='can0'),
         DeclareLaunchArgument('use_rviz', default_value='false'),
@@ -90,8 +92,10 @@ def generate_launch_description():
             for name in (
                 'start_real_system',
                 'start_realsense',
+                'show_camera_view',
                 'start_motion_task',
                 'active_observation',
+                'startup_safe_park',
                 'confirmation',
                 'can_port',
                 'use_rviz',

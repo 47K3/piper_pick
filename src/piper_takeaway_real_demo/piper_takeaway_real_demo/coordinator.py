@@ -50,11 +50,10 @@ def readiness_reason(
         expected_frame
     ).lstrip('/'):
         return False, 'unexpected_perception_frame'
-    # During active observation the target is deliberately published only
-    # after the arm has returned to safe_park.  The marker can be outside the
-    # camera view there, so the live perception-valid bit is no longer the
-    # authority for this one-shot target.  The caller may instead authorize
-    # the observer's already stability-checked, transient-local latch.
+    # During active observation the completed search pose publishes a
+    # stability-checked, transient-local target latch. The live
+    # perception-valid bit may expire while the downstream one-shot request
+    # is prepared, so the caller may authorize that observer latch instead.
     if not allow_latched_target and not perception.get('valid', False):
         return False, 'perception_not_stable'
 
@@ -93,6 +92,27 @@ def observation_target_latched(observation):
         and observation.get('stable_target_seen', False)
         and not observation.get('active', False)
     )
+
+
+def startup_safe_park_reason(status, required):
+    """Return whether guarded startup homing permits target search."""
+    if not required:
+        return True, 'startup_safe_park_not_required'
+    if not status:
+        return False, 'waiting_for_startup_safe_park_status'
+    if status.get('interface_version') != 'piper_startup_safe_park/v1':
+        return False, 'unexpected_startup_safe_park_interface'
+    state = str(status.get('state', ''))
+    if state == 'ERROR':
+        detail = str(status.get('detail', 'unknown_error'))
+        return False, f'startup_safe_park_error:{detail}'
+    if state != 'READY':
+        return False, f'startup_safe_park_{state.lower() or "waiting"}'
+    if not status.get('bridge_armed', False):
+        return False, 'startup_safe_park_bridge_not_armed'
+    if not status.get('at_safe_park', False):
+        return False, 'startup_safe_park_not_verified'
+    return True, 'startup_safe_park_ready'
 
 
 def observation_start_reason(
@@ -180,6 +200,11 @@ class TakeawayDemoCoordinator(Node):
         self.declare_parameter(
             'observation_marker_missing_seconds', 1.0
         )
+        self.declare_parameter('startup_safe_park_required', False)
+        self.declare_parameter(
+            'startup_safe_park_status_topic',
+            '/piper_startup_safe_park/status',
+        )
 
         self.expected_frame = self._string('expected_frame').lstrip('/')
         self.status_timeout = self._positive('status_timeout_seconds')
@@ -192,6 +217,12 @@ class TakeawayDemoCoordinator(Node):
         if not isinstance(observation_enabled, bool):
             raise ValueError('active_observation_enabled must be boolean')
         self.active_observation_enabled = observation_enabled
+        startup_required = self.get_parameter(
+            'startup_safe_park_required'
+        ).value
+        if not isinstance(startup_required, bool):
+            raise ValueError('startup_safe_park_required must be boolean')
+        self.startup_safe_park_required = startup_required
         self.observation_marker_missing_seconds = self._positive(
             'observation_marker_missing_seconds'
         )
@@ -232,6 +263,12 @@ class TakeawayDemoCoordinator(Node):
         )
         self.create_subscription(
             String,
+            self._string('startup_safe_park_status_topic'),
+            self._on_startup_safe_park,
+            latched,
+        )
+        self.create_subscription(
+            String,
             self._string('pick_result_topic'),
             self._on_pick_result,
             latched,
@@ -257,11 +294,13 @@ class TakeawayDemoCoordinator(Node):
         self.pick_input = {}
         self.bridge = {}
         self.observation = {}
+        self.startup_safe_park = {}
         self.received_at = {
             'perception': None,
             'pick_input': None,
             'bridge': None,
             'observation': None,
+            'startup_safe_park': None,
         }
         self.consecutive_ready = 0
         self.prepare_future = None
@@ -310,6 +349,10 @@ class TakeawayDemoCoordinator(Node):
         self.observation = parse_status(message.data)
         self.received_at['observation'] = time.monotonic()
 
+    def _on_startup_safe_park(self, message):
+        self.startup_safe_park = parse_status(message.data)
+        self.received_at['startup_safe_park'] = time.monotonic()
+
     def _on_pick_result(self, message):
         result = parse_status(message.data)
         if result.get('interface_version') != 'piper_pick_task_result/v1':
@@ -338,6 +381,12 @@ class TakeawayDemoCoordinator(Node):
         # event-driven: it publishes on every lock/arm/fault transition, not
         # as a heartbeat.  Its embedded feedback_fresh and arm_status_normal
         # fields are checked by readiness_reason below.
+        startup_ready, startup_reason = startup_safe_park_reason(
+            self.startup_safe_park,
+            self.startup_safe_park_required,
+        )
+        if not startup_ready:
+            return False, startup_reason
         for name in ('perception', 'pick_input'):
             if not self._fresh(name, now):
                 return False, f'{name}_status_stale'
@@ -478,6 +527,12 @@ class TakeawayDemoCoordinator(Node):
             or self.observation_start_future is not None
         ):
             return
+        startup_ready, _reason = startup_safe_park_reason(
+            self.startup_safe_park,
+            self.startup_safe_park_required,
+        )
+        if not startup_ready:
+            return
         allowed, _reason = observation_start_reason(
             self.perception,
             self.bridge,
@@ -597,6 +652,16 @@ class TakeawayDemoCoordinator(Node):
             'handle_xyz': handle_xyz,
             'prepared_xyz': self.pick_input.get('prepared_xyz'),
             'bridge_state': self.bridge.get('state'),
+            'startup_safe_park_required': (
+                self.startup_safe_park_required
+            ),
+            'startup_safe_park_state': self.startup_safe_park.get(
+                'state'
+            ),
+            'startup_safe_park_ready': startup_safe_park_reason(
+                self.startup_safe_park,
+                self.startup_safe_park_required,
+            )[0],
             'active_observation_enabled': (
                 self.active_observation_enabled
             ),

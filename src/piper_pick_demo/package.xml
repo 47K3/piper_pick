@@ -24,6 +24,7 @@
   <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>std_srvs</depend>
+  <depend>piper_msgs</depend>
 
   <depend>moveit_ros_planning_interface</depend>
   <depend>moveit_msgs</depend>
@@ -46,7 +47,6 @@
   <exec_depend>go2_description</exec_depend>
   <exec_depend>piper</exec_depend>
   <exec_depend>piper_gazebo</exec_depend>
-  <exec_depend>piper_msgs</exec_depend>
   <exec_depend>piper_with_gripper_moveit</exec_depend>
   <exec_depend>aruco_ros</exec_depend>
   <exec_depend>gazebo_plugins</exec_depend>

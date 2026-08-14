@@ -240,7 +240,11 @@ ros2 launch piper_takeaway_real_demo \
 - 取物台碰撞体顶面由识别提手高度减去袋体/提手模型高度得到；
 - 保持结束后程序降回抓取高度、释放、水平退回并进入 `safe_park`。
 
-真机驱动默认不自动使能，轨迹桥默认锁定。确认反馈正常后执行：
+执行模式下，`startup_safe_park:=true`（默认值）会在确认令牌通过后等待真机反馈与
+D435 碰撞模型，自动使能机械臂、解锁安全桥，并以速度/加速度缩放不超过
+`0.03/0.005` 的碰撞规划回到 `safe_park`。协调器在收到
+`/piper_startup_safe_park/status` 的 `READY` 前不会启动搜寻。若明确关闭该功能，才需要
+手工执行：
 
 ```bash
 ros2 service call /enable_srv piper_msgs/srv/Enable \
@@ -329,17 +333,17 @@ WAITING -> STARTING_OBSERVATION -> OBSERVING
 左右极限之间均插入中间位姿，不会直接执行一次 1.10 rad 横扫。所有分段都先经过
 MoveIt 自碰撞、D435 附加碰撞体和物理关节约束规划，再由真机轨迹桥执行。
 
-九个搜索姿态仅负责寻找并锁存稳定目标，不再选择探入深度。观察器回到
-`safe_park` 后发布目标；抓取任务随后直接规划到 ArUco 相对 TCP 闭合点，不生成
-分段或连续笛卡尔探入路径。
+九个搜索姿态仅负责寻找并锁存稳定目标，不再选择探入深度。观察器保持找到目标时的
+搜索姿态并立即发布目标；抓取任务从该实测当前姿态直接规划到 ArUco 相对 TCP 闭合
+点，不生成分段或连续笛卡尔探入路径，也不先回到 `safe_park`。
 
 扫描运动中的 ArUco 帧仅用于诊断，不会中断当前轨迹。机械臂必须完整到达一个搜索
 位姿，观察器才调用 `/aruco_handle_pose/reset_filter` 清除运动样本，并在该位姿静止
 最多 4 秒采满 15 帧。只要形成稳定提手坐标就先缓存在基座坐标系中；不要求二维码
-位于画面中央，也不由观察器订阅 `CameraInfo` 做二次投影。随后机械臂先规划并执行
-回到 `safe_park`，确认回零成功后才将缓存坐标一次性发布到
-`/piper_active_observation/target`，允许下游开始抓取规划。这样运动模糊、视野边缘的一帧
-误检不会提前锁存，也不会让抓取规划从未知的搜索中间姿态启动。
+位于画面中央，也不由观察器订阅 `CameraInfo` 做二次投影。确认目标稳定后，机械臂保持
+已完整到达的搜索姿态，将缓存坐标一次性发布到
+`/piper_active_observation/target`，允许下游从当前关节状态开始抓取规划。运动模糊和运动
+过程中的帧仍不会被锁存。
 
 观察状态：
 
@@ -381,9 +385,9 @@ ROS_DOMAIN_ID=92 ros2 topic echo /active_observation_sim/result \
 ```
 
 2026-08-08 的旧 v2 headless Gazebo 回归曾采用“运动中任意有效检测停臂”的流程。
-当前 v3 改为“完整到达搜索位姿—清除运动样本—静止稳定识别—缓存坐标—回到
-`safe_park`—发布目标—后续规划”。真机仍需从低速、空袋和人工急停条件开始验证
-相机延迟、回零规划与制动超调。
+当前 v3 改为“完整到达搜索位姿—清除运动样本—静止稳定识别—缓存坐标—保持当前
+搜索姿态—发布目标—后续规划”。真机仍需从低速、空袋和人工急停条件开始验证相机
+延迟、搜索姿态到抓取目标的规划与制动超调。
 
 #### Gazebo 随机位置验证
 
@@ -639,7 +643,7 @@ READY 触发仍执行目标新鲜度监管：锁存目标 `1.0 s` 后过期，�
 | `/takeaway_perception/handle_pose_base` | `PoseStamped` | 稳定提手基座坐标 |
 | `/takeaway_platform/top_center_pose_base` | `PoseStamped` | 同 ID 歧义门禁通过后的稳定平台顶面中心，仅在携带后扫描时产生 |
 | `/takeaway_platform/status` | `String` JSON | 平台标定、同 ID 数量、稳定采样及拒绝原因 |
-| `/piper_active_observation/target` | `PoseStamped` | 定点稳定识别并回到 `safe_park` 后发布的锁存目标 |
+| `/piper_active_observation/target` | `PoseStamped` | 定点稳定识别后、保持当前搜索姿态发布的锁存目标 |
 | `/piper_takeaway_real_demo/status` | `String` JSON | Demo 状态与阻塞原因 |
 | `/piper_takeaway_real_demo/execute` | `Trigger` | 锁存新目标并启动一次任务 |
 | `/takeaway_pick/target_pose` | `PoseStamped` | 交给 MoveIt 的提手目标 |
@@ -906,7 +910,11 @@ ros2 topic echo /piper_real_trajectory_bridge/status --once --full-length
 ros2 topic info /joint_commands --verbose
 ```
 
-### 10.5 终端 B：实时相机画面
+### 10.5 实时相机画面
+
+完整实验 launch 默认设置 `show_camera_view:=true`，会自动打开订阅
+`/d435/camera/color/image_raw` 的 `rqt_image_view`，保持窗口贯穿实验即可。只有明确的
+无界面运行才传 `show_camera_view:=false`。若窗口被意外关闭，可用下面命令恢复：
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -917,21 +925,20 @@ ros2 run rqt_image_view rqt_image_view /d435/camera/color/image_raw
 保持该窗口贯穿实验。它只订阅实时 RGB，不写入 rosbag。若携带阶段画面旋转约 90°，这是
 腕部姿态变化，不代表 ArUco 坐标解算错误。
 
-### 10.6 使能机械臂并解锁安全桥
+### 10.6 自动使能并归位安全位
 
-确认物理现场安全和反馈正常后：
+终端 E 的执行 launch 默认启用 `startup_safe_park:=true`。确认机械臂周边无人员、线缆和
+障碍物后启动终端 E；启动节点会依次等待 D435 碰撞体、关节反馈和正常机械臂状态，自动
+使能、解锁安全桥，以低速 MoveIt 轨迹回到 `safe_park`。可在只读终端观察：
 
 ```bash
-ros2 service call /enable_srv piper_msgs/srv/Enable \
-  "{enable_request: true}"
-
-ros2 service call \
-  /piper_real_trajectory_bridge/set_execution_enabled \
-  std_srvs/srv/SetBool "{data: true}"
+ros2 topic echo /piper_startup_safe_park/status
 ```
 
-再次读取桥状态，必须同时满足 `execution_enabled=true`、`feedback_fresh=true`、
-`arm_status_normal=true`、`active_group=null`、`gripper_hold_enabled=false`。
+只有状态为 `READY` 且同时报告 `bridge_armed=true`、`at_safe_park=true` 后，协调器才会
+允许搜寻。如果规划、执行或反馈验证失败，状态变为 `ERROR`，安全桥会重新锁定，搜寻不会
+开始。这里的“开机自动归位”指每次重启真机后首次启动已确认的实验任务时自动归位；不会
+在操作系统无人值守启动时擅自动作。
 
 ### 10.7 终端 C：启动无图像压缩记录
 
@@ -971,6 +978,7 @@ source /home/zyw/piper_pick_ws/install/setup.bash
 ros2 launch piper_takeaway_real_demo \
   takeaway_vision_pick_hold.launch.py \
   start_real_system:=false start_realsense:=false \
+  show_camera_view:=true startup_safe_park:=true \
   start_motion_task:=true platform_place:=true \
   active_observation:=true \
   confirmation:=MOVE_REAL_PIPER_VISION_PICK_PLATFORM_PLACE \
@@ -1001,7 +1009,9 @@ ros2 topic echo /takeaway_platform/status
 正常关键状态为：
 
 ```text
-WAITING
+STARTUP_SAFE_PARK: WAITING -> ENABLING -> ARMING_BRIDGE
+                  -> PLANNING -> MOVING -> READY
+DEMO: WAITING
 -> STARTING_OBSERVATION / OBSERVING
 -> READY
 -> TARGET_SENT

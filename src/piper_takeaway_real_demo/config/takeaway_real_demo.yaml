@@ -98,6 +98,10 @@ piper_takeaway_real_demo:
     observation_status_topic: /piper_active_observation/status
     observation_start_service: /piper_active_observation/start
     observation_marker_missing_seconds: 1.0
+    # The launch file enables this gate only for a confirmed physical motion
+    # task whose startup_safe_park option is enabled.
+    startup_safe_park_required: false
+    startup_safe_park_status_topic: /piper_startup_safe_park/status
 
 piper_camera_collision_model:
   ros__parameters:

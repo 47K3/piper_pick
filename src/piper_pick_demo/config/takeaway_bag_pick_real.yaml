@@ -15,6 +15,21 @@ takeaway_pick_input:
     # hard execution gates.
     workspace_max: [0.90, 0.55, 0.65]
 
+piper_startup_safe_park:
+  ros__parameters:
+    status_topic: /piper_startup_safe_park/status
+    enable_service: /enable_srv
+    bridge_enable_service: /piper_real_trajectory_bridge/set_execution_enabled
+    camera_collision_object_id: piper_d435_collision
+    safe_park_joints: [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
+    safe_park_tolerance: 0.05
+    planning_time: 10.0
+    planning_attempts: 10
+    velocity_scaling_factor: 0.03
+    acceleration_scaling_factor: 0.005
+    dependency_timeout_seconds: 30.0
+    verification_timeout_seconds: 8.0
+
 piper_active_observation:
   ros__parameters:
     raw_marker_topic: /aruco_single/pose
@@ -41,6 +56,9 @@ piper_active_observation:
 
     safe_park_joints: [0.0, 0.10, -0.10, 0.0, 0.35, 0.0]
     safe_park_tolerance: 0.08
+    # Once a stable bag target is found, keep the completed observation pose
+    # and let MoveIt plan the grasp directly from that measured current state.
+    return_to_safe_park_on_found: false
     scan_waypoints:
       [0.0,   0.10, -0.10, 0.0,  0.0,  0.0,
        -0.55, 0.10, -0.10, 0.0,  0.0,  0.0,
@@ -82,8 +100,9 @@ pick_takeaway_bag:
     physical_joint_limit_inset: 0.0005
 
     pregrasp_named_target: takeaway_bag_pregrasp
-    # The physical eye-in-hand workflow starts from the freshly verified
-    # current pose (normally zero) and plans straight to the visual approach.
+    # The physical eye-in-hand workflow starts from the freshly measured
+    # current pose (including a completed search pose) and plans straight to
+    # the visual approach.
     # Simulation keeps the legacy named-pregrasp stage by default.
     move_to_named_pregrasp: false
     # Move the wrist away from joint5's -1.22 rad hardware limit and clear the
@@ -175,9 +194,10 @@ pick_takeaway_bag:
     lift_pitch_offset: 0.0
     wrist_roll: 1.57079632679
     reference_bag_yaw: -1.57079632679
-    # Direct-to-close mode: MoveIt plans from safe_park/current state to the
-    # final TCP target in one collision-checked joint-space motion. There is
-    # no 20 mm Cartesian alignment and no matching Cartesian retraction.
+    # Direct-to-close mode: MoveIt plans from the completed search pose/current
+    # state to the final TCP target in one collision-checked joint-space
+    # motion. There is no 20 mm Cartesian alignment and no matching Cartesian
+    # retraction.
     approach_distance: 0.0
     grasp_insertion_depth: 0.0
     minimum_grasp_insertion_depth: 0.0

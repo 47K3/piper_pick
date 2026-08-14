@@ -174,8 +174,17 @@ def test_real_config_is_physical_slow_and_has_no_virtual_grasp_lock():
     observer = global_config[
         "piper_active_observation"
     ]["ros__parameters"]
+    startup = global_config[
+        "piper_startup_safe_park"
+    ]["ros__parameters"]
+    assert startup["safe_park_joints"] == [
+        0.0, 0.10, -0.10, 0.0, 0.35, 0.0
+    ]
+    assert startup["velocity_scaling_factor"] <= 0.03
+    assert startup["acceleration_scaling_factor"] <= 0.005
     assert observer["velocity_scaling_factor"] == 0.045
     assert observer["acceleration_scaling_factor"] == 0.0075
+    assert observer["return_to_safe_park_on_found"] is False
     assert observer["insertion_depth_topic"] == (
         config["adaptive_insertion_depth_topic"]
     )

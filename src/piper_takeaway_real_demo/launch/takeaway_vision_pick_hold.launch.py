@@ -248,8 +248,15 @@ def generate_launch_description():
         LaunchConfiguration('start_motion_task'),
         "'.lower() in ('true', '1', 'yes', 'on')",
     ])
+    startup_safe_park_enabled = PythonExpression([
+        "'", LaunchConfiguration('startup_safe_park'),
+        "'.lower() in ('true', '1', 'yes', 'on') and '",
+        LaunchConfiguration('start_motion_task'),
+        "'.lower() in ('true', '1', 'yes', 'on')",
+    ])
     camera_collision_required = PythonExpression([
-        "(", active_observation_enabled, ") or '",
+        "(", active_observation_enabled, ") or (",
+        startup_safe_park_enabled, ") or '",
         LaunchConfiguration('platform_place'),
         "'.lower() in ('true', '1', 'yes', 'on')",
     ])
@@ -307,6 +314,14 @@ def generate_launch_description():
             'enable_depth': LaunchConfiguration('enable_depth'),
             'align_depth.enable': LaunchConfiguration('enable_depth'),
         }.items(),
+    )
+    camera_view = Node(
+        package='rqt_image_view',
+        executable='rqt_image_view',
+        name='takeaway_camera_view',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('show_camera_view')),
+        arguments=[LaunchConfiguration('image_topic')],
     )
     detector = Node(
         package='aruco_ros',
@@ -389,6 +404,10 @@ def generate_launch_description():
                 active_observation_enabled,
                 value_type=bool,
             ),
+            'startup_safe_park_required': ParameterValue(
+                startup_safe_park_enabled,
+                value_type=bool,
+            ),
         }],
     )
     camera_collision = Node(
@@ -409,6 +428,14 @@ def generate_launch_description():
             'camera_frame': LaunchConfiguration('camera_frame'),
         }],
     )
+    startup_safe_park = Node(
+        package='piper_pick_demo',
+        executable='startup_safe_park',
+        name='piper_startup_safe_park',
+        output='screen',
+        condition=IfCondition(startup_safe_park_enabled),
+        parameters=[task_config],
+    )
 
     arguments = [
         DeclareLaunchArgument(
@@ -427,6 +454,14 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('start_real_system', default_value='true'),
         DeclareLaunchArgument('start_realsense', default_value='true'),
+        DeclareLaunchArgument(
+            'show_camera_view',
+            default_value='true',
+            description=(
+                'Open a live rqt_image_view window for every experiment. '
+                'Set false only for a deliberately headless run.'
+            ),
+        ),
         DeclareLaunchArgument(
             'color_profile', default_value='640,480,6'
         ),
@@ -447,6 +482,15 @@ def generate_launch_description():
             description=(
                 'Enable one guarded MoveIt scan when the marker is missing. '
                 'It is effective only with start_motion_task=true.'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'startup_safe_park',
+            default_value='true',
+            description=(
+                'For a confirmed physical motion task, enable the arm, arm '
+                'the guarded bridge, and collision-plan at low speed to '
+                'safe_park before target search can start.'
             ),
         ),
         DeclareLaunchArgument('confirmation', default_value=''),
@@ -535,6 +579,7 @@ def generate_launch_description():
     return LaunchDescription(arguments + [
         real_system,
         realsense,
+        TimerAction(period=3.0, actions=[camera_view]),
         detector,
         handle_pose,
         platform_pose,
@@ -542,6 +587,7 @@ def generate_launch_description():
         coordinator,
         TimerAction(period=2.0, actions=[camera_collision]),
         TimerAction(period=4.0, actions=[active_observation]),
+        TimerAction(period=6.0, actions=[startup_safe_park]),
         OpaqueFunction(
             function=_motion_task,
             kwargs={

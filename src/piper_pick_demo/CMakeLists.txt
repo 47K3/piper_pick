@@ -20,6 +20,7 @@ find_package(trajectory_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
+find_package(piper_msgs REQUIRED)
 
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_msgs REQUIRED)
@@ -41,6 +42,11 @@ add_executable(
 add_executable(
   active_observation
   src/active_observation.cpp
+)
+
+add_executable(
+  startup_safe_park
+  src/startup_safe_park.cpp
 )
 
 add_library(
@@ -100,11 +106,21 @@ ament_target_dependencies(
   moveit_msgs
 )
 
+ament_target_dependencies(
+  startup_safe_park
+  rclcpp
+  std_msgs
+  std_srvs
+  piper_msgs
+  moveit_ros_planning_interface
+)
+
 install(
   TARGETS
     pick_by_xyz
     aruco_plan_validator
     active_observation
+    startup_safe_park
   DESTINATION lib/${PROJECT_NAME}
 )
 
